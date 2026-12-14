@@ -1,0 +1,70 @@
+# GitLab CI – equivalent of .github/workflows/api-tests.yml (+ optional Claude maintenance).
+# Copy to the repo root as .gitlab-ci.yml. Secrets as masked CI/CD variables.
+image: node:22
+
+stages: [static, test, maintain]
+
+variables:
+  CI: 'true'
+  TEST_ENV: dev
+  npm_config_cache: '$CI_PROJECT_DIR/.npm'
+
+cache:
+  key: { files: [package-lock.json] }
+  paths: [.npm/]
+
+.install: &install
+  before_script: [npm ci]
+
+static:
+  stage: static
+  <<: *install
+  script: [npm run typecheck, npm run trace:check, npm run test:selftest]
+
+contract-drift:
+  stage: test
+  tags: [dev-network]                     # runner with dev-network access
+  <<: *install
+  script: [npm run spec:diff -- --fetch --fail-on=breaking]
+  allow_failure:
+    exit_codes: [2]                    # visible warning, not a hard fail, on MRs
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      allow_failure: false
+  artifacts: { when: always, paths: [reports/spec-diff/] }
+
+api-tests:
+  stage: test
+  tags: [dev-network]
+  <<: *install
+  script:
+    - |
+      if [ -n "$GREP" ]; then ARGS="--grep $GREP"
+      elif [ "$CI_PIPELINE_SOURCE" = "merge_request_event" ]; then ARGS="--project=api --grep @smoke"
+      elif [ "$CI_PIPELINE_SOURCE" = "schedule" ]; then ARGS="--grep @regression|@nightly --grep-invert @quarantine"
+      else ARGS="--project=api --grep @smoke|@critical"; fi
+      npx playwright test $ARGS
+  after_script:
+    - npm run trace:matrix || true
+    - npm run report:allure || true
+  artifacts:
+    when: always
+    expire_in: 30 days
+    reports: { junit: reports/junit/results.xml }
+    paths: [reports/allure-report/, reports/html/, reports/traceability/]
+  rules:
+    - if: $CI_PIPELINE_SOURCE =~ /merge_request_event|schedule|web|push/
+
+claude-maintenance:
+  stage: maintain
+  tags: [dev-network]
+  <<: *install
+  script:
+    - ./ci/refresh-brds.sh
+    - >
+      npx -y @anthropic-ai/claude-code -p "$(cat .github/prompts/headless-maintenance.md)" --max-turns 80
+      --allowedTools "Read,Edit,Write,Glob,Grep,Bash(npm run spec:fetch*),Bash(npm run spec:diff*),Bash(npm run spec:endpoint*),Bash(npm run brd:ingest*),Bash(npm run trace:*),Bash(npm run typecheck),Bash(npx playwright test --list*)"
+    # Then push a branch and open an MR (e.g. `git push -o merge_request.create ...`).
+  rules:
+    - if: $CLAUDE_MAINTENANCE == "true"

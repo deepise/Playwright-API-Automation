@@ -1,0 +1,52 @@
+{
+  "name": "api-test-framework",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Application-agnostic Playwright + TypeScript API test automation framework. Specs are generated/maintained by Claude Code from the live OpenAPI spec and Confluence BRD page trees (Atlassian MCP).",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "playwright test --project=api",
+    "test:smoke": "playwright test --project=api --grep @smoke",
+    "test:regression": "playwright test --project=api --grep @regression",
+    "test:e2e": "playwright test --project=e2e",
+    "test:tags": "playwright test --grep",
+    "test:selftest": "playwright test --project=framework-selftest",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "spec:fetch": "tsx scripts/spec-fetch.ts",
+    "spec:diff": "tsx scripts/spec-diff.ts",
+    "spec:accept": "tsx scripts/spec-accept.ts",
+    "spec:endpoint": "tsx scripts/spec-endpoint.ts",
+    "spec:types": "openapi-typescript contracts/openapi.snapshot.json -o src/generated/openapi.d.ts",
+    "brd:ingest": "tsx scripts/brd-ingest.ts",
+    "brd:fetch-rest": "tsx scripts/brd-fetch-rest.ts",
+    "trace:reconcile": "tsx scripts/trace-reconcile.ts",
+    "trace:check": "tsx scripts/trace-check.ts",
+    "trace:matrix": "tsx scripts/trace-matrix.ts",
+    "report:allure": "allure generate reports/allure-results --clean -o reports/allure-report",
+    "report:open": "allure open reports/allure-report",
+    "verify": "npm run typecheck && npm run trace:check && npm run test:selftest"
+  },
+  "dependencies": {
+    "@apidevtools/swagger-parser": "^10.1.1",
+    "ajv": "^8.17.1",
+    "ajv-formats": "^3.0.1",
+    "allure-js-commons": "^3.16.0",
+    "dotenv": "^16.4.7",
+    "yaml": "^2.6.1",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@faker-js/faker": "^9.3.0",
+    "@playwright/test": "^1.49.1",
+    "@types/node": "^22.10.2",
+    "allure-commandline": "^2.32.0",
+    "allure-playwright": "^3.0.7",
+    "openapi-types": "^12.1.3",
+    "openapi-typescript": "^7.4.4",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}

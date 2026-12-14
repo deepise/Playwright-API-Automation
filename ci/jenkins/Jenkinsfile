@@ -1,0 +1,83 @@
+// Jenkins declarative pipeline – equivalent of .github/workflows/api-tests.yml (+ optional Claude maintenance).
+// Plugins: Pipeline, Credentials Binding, JUnit, HTML Publisher, Allure Jenkins Plugin (with an "allure" tool configured).
+pipeline {
+  agent { label 'dev-network-linux' }              // must reach the dev API network
+  options { timestamps(); timeout(time: 75, unit: 'MINUTES'); disableConcurrentBuilds() }
+
+  parameters {
+    string(name: 'GREP', defaultValue: '', description: 'Tag expression override, e.g. @payments')
+    booleanParam(name: 'CLAUDE_MAINTENANCE', defaultValue: false, description: 'Run Claude Code drift maintenance')
+  }
+  triggers { cron('H 20 * * 0-4') }             // nightly (UTC) – Jenkins jitters with H
+
+  environment {
+    CI = 'true'
+    TEST_ENV = 'dev'
+    API_BASE_URL = 'https://api.dev.example.internal'
+    OPENAPI_URL = 'https://api.dev.example.internal/v3/api-docs'
+    OAUTH_TOKEN_URL = 'https://idp.dev.example.internal/oauth2/token'
+  }
+
+  stages {
+    stage('Install')  { steps { sh 'npm ci' } }
+
+    stage('Static gate') {
+      steps { sh 'npm run typecheck && npm run trace:check && npm run test:selftest' }
+    }
+
+    stage('Contract drift') {
+      steps {
+        // exit 2 = breaking drift → mark UNSTABLE on PR builds, FAIL on nightly
+        script {
+          def rc = sh(script: 'npm run spec:diff -- --fetch --fail-on=breaking', returnStatus: true)
+          if (rc == 2) { env.CHANGE_ID ? unstable('Breaking OpenAPI drift') : error('Breaking OpenAPI drift') }
+        }
+      }
+    }
+
+    stage('API tests') {
+      steps {
+        withCredentials([
+          usernamePassword(credentialsId: 'dev-oauth-client', usernameVariable: 'OAUTH_CLIENT_ID', passwordVariable: 'OAUTH_CLIENT_SECRET'),
+          usernamePassword(credentialsId: 'dev-oauth-user-client', usernameVariable: 'OAUTH_USER_CLIENT_ID', passwordVariable: 'OAUTH_USER_CLIENT_SECRET'),
+          usernamePassword(credentialsId: 'dev-retail-user', usernameVariable: 'TEST_USER_RETAIL_USERNAME', passwordVariable: 'TEST_USER_RETAIL_PASSWORD'),
+          usernamePassword(credentialsId: 'dev-operator-user', usernameVariable: 'TEST_USER_OPERATOR_USERNAME', passwordVariable: 'TEST_USER_OPERATOR_PASSWORD'),
+        ]) {
+          script {
+            def grep = params.GREP ?: (env.CHANGE_ID ? '@smoke' : '@regression|@nightly')
+            def project = env.CHANGE_ID ? '--project=api' : ''
+            sh "npx playwright test ${project} --grep '${grep}' --grep-invert @quarantine"
+          }
+        }
+      }
+    }
+
+    stage('Claude maintenance') {
+      when { expression { params.CLAUDE_MAINTENANCE } }
+      steps {
+        withCredentials([
+          string(credentialsId: 'anthropic-api-key', variable: 'ANTHROPIC_API_KEY'),
+          usernamePassword(credentialsId: 'confluence-readonly', usernameVariable: 'CONFLUENCE_EMAIL', passwordVariable: 'CONFLUENCE_API_TOKEN'),
+        ]) {
+          sh '''
+            ./ci/refresh-brds.sh
+            npx -y @anthropic-ai/claude-code -p "$(cat .github/prompts/headless-maintenance.md)" \
+              --max-turns 80 \
+              --allowedTools "Read,Edit,Write,Glob,Grep,Bash(npm run spec:fetch*),Bash(npm run spec:diff*),Bash(npm run spec:endpoint*),Bash(npm run brd:ingest*),Bash(npm run trace:*),Bash(npm run typecheck),Bash(npx playwright test --list*)"
+            # Push to a branch and open a PR with your SCM's CLI here (e.g. `gh pr create` / Bitbucket API).
+          '''
+        }
+      }
+    }
+  }
+
+  post {
+    always {
+      sh 'npm run trace:matrix || true'
+      junit allowEmptyResults: true, testResults: 'reports/junit/results.xml'
+      allure includeProperties: false, results: [[path: 'reports/allure-results']]
+      publishHTML(target: [reportDir: 'reports/html', reportFiles: 'index.html', reportName: 'Playwright report', keepAll: true, allowMissing: true])
+      archiveArtifacts allowEmptyArchive: true, artifacts: 'reports/spec-diff/**,reports/traceability/**,reports/reconciliation/**'
+    }
+  }
+}

@@ -1,0 +1,147 @@
+name: API tests
+
+on:
+  pull_request:
+    paths: ['tests/**', 'src/**', 'config/**', 'contracts/**', 'requirements/**', 'traceability/**', 'playwright.config.ts', 'package*.json']
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 20 * * 0-4'          # 01:47 IST Mon–Fri: full regression + nightly flows
+  workflow_dispatch:
+    inputs:
+      grep:
+        description: 'Tag expression, e.g. "@payments" or "@smoke|@critical"'
+        default: '@regression'
+      env:
+        description: 'TEST_ENV'
+        default: 'dev'
+        type: choice
+        options: [dev]
+
+concurrency:
+  group: api-tests-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  checks: write
+  pages: write
+  id-token: write
+
+env:
+  TEST_ENV: ${{ inputs.env || 'dev' }}
+  CI: 'true'
+
+jobs:
+  # ── Gate 1: offline checks – no environment, seconds ────────────────────────────────────────
+  static:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run trace:check
+      - run: npm run test:selftest
+
+  # ── Gate 2: contract drift (live spec vs committed baseline) ─────────────────────────────────
+  # Informational on PRs; blocking on the nightly run so drift gets fixed (see claude-test-maintenance.yml).
+  contract-drift:
+    needs: static
+    runs-on: ${{ vars.TEST_RUNNER || 'ubuntu-latest' }}   # internal dev APIs usually need a self-hosted runner
+    continue-on-error: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Diff live OpenAPI vs baseline
+        env:
+          OPENAPI_URL: ${{ vars.OPENAPI_URL }}
+          OPENAPI_AUTH_HEADER: ${{ secrets.OPENAPI_AUTH_HEADER }}
+        run: npm run spec:diff -- --fetch --fail-on=breaking
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: spec-diff, path: reports/spec-diff/, if-no-files-found: ignore }
+
+  # ── Gate 3: run the suite against the environment ────────────────────────────────────────────
+  api-tests:
+    needs: static
+    runs-on: ${{ vars.TEST_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    environment: ${{ inputs.env || 'dev' }}                 # GitHub Environment holds the secrets below
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci                                         # API-only: no `playwright install` needed
+      - name: Select test subset
+        id: sel
+        run: |
+          case "${{ github.event_name }}" in
+            pull_request)       echo "args=--project=api --grep @smoke" >> "$GITHUB_OUTPUT" ;;
+            push)               echo "args=--project=api --grep @smoke|@critical" >> "$GITHUB_OUTPUT" ;;
+            schedule)           echo "args=--grep @regression|@nightly --grep-invert @quarantine" >> "$GITHUB_OUTPUT" ;;
+            workflow_dispatch)  echo "args=--grep ${{ inputs.grep }}" >> "$GITHUB_OUTPUT" ;;
+          esac
+      - name: Run Playwright API tests
+        env:
+          API_BASE_URL: ${{ vars.API_BASE_URL }}
+          OPENAPI_URL: ${{ vars.OPENAPI_URL }}
+          OAUTH_TOKEN_URL: ${{ vars.OAUTH_TOKEN_URL }}
+          OAUTH_CLIENT_ID: ${{ secrets.OAUTH_CLIENT_ID }}
+          OAUTH_CLIENT_SECRET: ${{ secrets.OAUTH_CLIENT_SECRET }}
+          OAUTH_USER_CLIENT_ID: ${{ secrets.OAUTH_USER_CLIENT_ID }}
+          OAUTH_USER_CLIENT_SECRET: ${{ secrets.OAUTH_USER_CLIENT_SECRET }}
+          TEST_USER_RETAIL_USERNAME: ${{ secrets.TEST_USER_RETAIL_USERNAME }}
+          TEST_USER_RETAIL_PASSWORD: ${{ secrets.TEST_USER_RETAIL_PASSWORD }}
+          TEST_USER_OPERATOR_USERNAME: ${{ secrets.TEST_USER_OPERATOR_USERNAME }}
+          TEST_USER_OPERATOR_PASSWORD: ${{ secrets.TEST_USER_OPERATOR_PASSWORD }}
+          SEEDED_POOL_FILE: ${{ vars.SEEDED_POOL_FILE || 'test-data/seeded/dev.accounts.json' }}
+        run: npx playwright test ${{ steps.sel.outputs.args }}
+
+      - name: Traceability matrix
+        if: always()
+        run: npm run trace:matrix
+
+      - name: Build Allure report (with history from the previous Pages deploy)
+        if: always()
+        run: |
+          mkdir -p reports/allure-results/history
+          curl -sf "${{ vars.ALLURE_PAGES_URL }}/history/history.json" -o reports/allure-results/history/history.json || true
+          npm run report:allure
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports-${{ github.run_id }}
+          retention-days: 30
+          path: |
+            reports/allure-report/
+            reports/html/
+            reports/junit/
+            reports/traceability/
+
+      - name: Job summary
+        if: always()
+        run: |
+          node -e '
+            const r=require("./reports/json/results.json"); const s=r.stats||{};
+            console.log(`### API tests (${process.env.TEST_ENV})\n\n| passed | failed | flaky | skipped |\n|---|---|---|---|\n| ${s.expected??0} | ${s.unexpected??0} | ${s.flaky??0} | ${s.skipped??0} |`);
+          ' >> "$GITHUB_STEP_SUMMARY" || true
+          cat reports/traceability/matrix.md 2>/dev/null | head -5 >> "$GITHUB_STEP_SUMMARY" || true
+
+      - uses: actions/upload-pages-artifact@v3
+        if: always() && github.event_name == 'schedule'
+        with: { path: reports/allure-report }
+
+  # Nightly Allure report → GitHub Pages (keeps trend history). Enable Pages → "GitHub Actions" source.
+  publish-allure:
+    if: always() && github.event_name == 'schedule'
+    needs: api-tests
+    runs-on: ubuntu-latest
+    environment: { name: github-pages }
+    steps:
+      - uses: actions/deploy-pages@v4

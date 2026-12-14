@@ -1,0 +1,24 @@
+[
+  {
+    "alias": "retail-kyc-savings-1",
+    "kind": "account",
+    "id": "REPLACE-WITH-DEV-ACCOUNT-ID",
+    "traits": ["kyc-approved", "savings", "owned-by-retail-persona"],
+    "persona": "retailCustomer",
+    "attributes": { "currency": "INR" }
+  },
+  {
+    "alias": "other-customer-current-1",
+    "kind": "account",
+    "id": "REPLACE-WITH-DEV-ACCOUNT-ID",
+    "traits": ["kyc-approved", "current", "not-owned-by-retail-persona"],
+    "attributes": { "currency": "INR" }
+  },
+  {
+    "alias": "frozen-account-1",
+    "kind": "account",
+    "id": "REPLACE-WITH-DEV-ACCOUNT-ID",
+    "traits": ["frozen"],
+    "attributes": { "currency": "INR" }
+  }
+]

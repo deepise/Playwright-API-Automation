@@ -1,0 +1,32 @@
+{
+  "enabledMcpjsonServers": ["atlassian"],
+  "permissions": {
+    "allow": [
+      "Bash(npm run spec:fetch*)",
+      "Bash(npm run spec:diff*)",
+      "Bash(npm run spec:endpoint*)",
+      "Bash(npm run spec:types)",
+      "Bash(npm run brd:*)",
+      "Bash(npm run trace:*)",
+      "Bash(npm run typecheck)",
+      "Bash(npm run verify)",
+      "Bash(npm run test:selftest)",
+      "Bash(npx playwright test --list*)",
+      "Bash(git status)",
+      "Bash(git diff*)",
+      "mcp__atlassian"
+    ],
+    "ask": [
+      "Bash(npm run spec:accept)",
+      "Bash(npm run test*)",
+      "Bash(npx playwright test*)",
+      "Bash(git commit*)",
+      "Bash(git push*)"
+    ],
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Read(./test-data/seeded/*.local.json)"
+    ]
+  }
+}

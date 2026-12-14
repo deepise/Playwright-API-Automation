@@ -1,0 +1,102 @@
+# Azure DevOps – equivalent of .github/workflows/api-tests.yml (+ optional Claude maintenance).
+# Secrets: variable group "api-tests-dev" (mark secrets as secret; they're mapped explicitly below).
+trigger:
+  branches: { include: [main] }
+pr:
+  branches: { include: [main] }
+schedules:
+  - cron: '17 20 * * 0-4'
+    displayName: Nightly regression
+    branches: { include: [main] }
+    always: true
+
+parameters:
+  - name: grep
+    type: string
+    default: ''
+  - name: claudeMaintenance
+    type: boolean
+    default: false
+
+variables:
+  - group: api-tests-dev
+  - name: CI
+    value: 'true'
+  - name: TEST_ENV
+    value: dev
+
+pool:
+  name: dev-test-agents          # self-hosted pool with network access to dev APIs
+
+stages:
+  - stage: Static
+    jobs:
+      - job: static
+        pool: { vmImage: ubuntu-latest }
+        steps:
+          - task: NodeTool@0
+            inputs: { versionSpec: '22.x' }
+          - script: npm ci && npm run typecheck && npm run trace:check && npm run test:selftest
+
+  - stage: Test
+    dependsOn: Static
+    jobs:
+      - job: drift
+        steps:
+          - task: NodeTool@0
+            inputs: { versionSpec: '22.x' }
+          - script: npm ci && npm run spec:diff -- --fetch --fail-on=breaking
+            continueOnError: ${{ eq(variables['Build.Reason'], 'PullRequest') }}
+          - publish: reports/spec-diff
+            artifact: spec-diff
+            condition: always()
+
+      - job: api_tests
+        timeoutInMinutes: 60
+        steps:
+          - task: NodeTool@0
+            inputs: { versionSpec: '22.x' }
+          - script: npm ci
+          - bash: |
+              if [ -n "${{ parameters.grep }}" ]; then ARGS="--grep ${{ parameters.grep }}"
+              elif [ "$(Build.Reason)" = "PullRequest" ]; then ARGS="--project=api --grep @smoke"
+              elif [ "$(Build.Reason)" = "Schedule" ]; then ARGS="--grep @regression|@nightly --grep-invert @quarantine"
+              else ARGS="--project=api --grep @smoke|@critical"; fi
+              npx playwright test $ARGS
+            displayName: Playwright API tests
+            env:
+              OAUTH_CLIENT_ID: $(OAUTH_CLIENT_ID)
+              OAUTH_CLIENT_SECRET: $(OAUTH_CLIENT_SECRET)
+              OAUTH_USER_CLIENT_ID: $(OAUTH_USER_CLIENT_ID)
+              OAUTH_USER_CLIENT_SECRET: $(OAUTH_USER_CLIENT_SECRET)
+              TEST_USER_RETAIL_USERNAME: $(TEST_USER_RETAIL_USERNAME)
+              TEST_USER_RETAIL_PASSWORD: $(TEST_USER_RETAIL_PASSWORD)
+              TEST_USER_OPERATOR_USERNAME: $(TEST_USER_OPERATOR_USERNAME)
+              TEST_USER_OPERATOR_PASSWORD: $(TEST_USER_OPERATOR_PASSWORD)
+          - script: npm run trace:matrix && npm run report:allure
+            condition: always()
+          - task: PublishTestResults@2
+            condition: always()
+            inputs: { testResultsFormat: JUnit, testResultsFiles: reports/junit/results.xml, testRunTitle: 'API tests $(TEST_ENV)' }
+          - publish: reports
+            artifact: reports-$(Build.BuildId)
+            condition: always()
+
+  - stage: ClaudeMaintenance
+    condition: eq('${{ parameters.claudeMaintenance }}', 'true')
+    dependsOn: Static
+    jobs:
+      - job: claude
+        steps:
+          - task: NodeTool@0
+            inputs: { versionSpec: '22.x' }
+          - bash: |
+              npm ci
+              ./ci/refresh-brds.sh
+              npx -y @anthropic-ai/claude-code -p "$(cat .github/prompts/headless-maintenance.md)" --max-turns 80 \
+                --allowedTools "Read,Edit,Write,Glob,Grep,Bash(npm run spec:fetch*),Bash(npm run spec:diff*),Bash(npm run spec:endpoint*),Bash(npm run brd:ingest*),Bash(npm run trace:*),Bash(npm run typecheck),Bash(npx playwright test --list*)"
+              # Then: git push to a branch and `az repos pr create ...`
+            env:
+              ANTHROPIC_API_KEY: $(ANTHROPIC_API_KEY)
+              CONFLUENCE_EMAIL: $(CONFLUENCE_EMAIL)
+              CONFLUENCE_API_TOKEN: $(CONFLUENCE_API_TOKEN)
