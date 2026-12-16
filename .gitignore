@@ -1,11 +1,24 @@
 node_modules/
+
+# Secrets: only the example file is committed
 .env
 .env.*
 !.env.example
-.cache/
-reports/
+
+# Runtime state: session tokens, cookies, OTP scratch. Never commit.
+runtime/*
+!runtime/.gitkeep
+
+# Run output
+reports/*
 !reports/.gitkeep
-src/generated/*.d.ts
-# Real seeded identifiers can live outside git: point SEEDED_POOL_FILE elsewhere
-test-data/seeded/*.local.json
+test-results/
+playwright-report/
+
+# Local-only generation scratch (filled prompt bundles handed to Claude)
+.work/
+
+# Swagger history archive can grow large; current/previous + diffs are committed
+data/swagger/history/
+
 .claude/settings.local.json

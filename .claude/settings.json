@@ -2,31 +2,56 @@
   "enabledMcpjsonServers": ["atlassian"],
   "permissions": {
     "allow": [
-      "Bash(npm run spec:fetch*)",
-      "Bash(npm run spec:diff*)",
-      "Bash(npm run spec:endpoint*)",
-      "Bash(npm run spec:types)",
-      "Bash(npm run brd:*)",
-      "Bash(npm run trace:*)",
+      "Bash(npm run fetch:swagger*)",
+      "Bash(npm run fetch:brd*)",
+      "Bash(npm run modules:suggest)",
+      "Bash(npm run modules:check)",
+      "Bash(npm run otp:check)",
+      "Bash(npm run generate*)",
+      "Bash(npm run update*)",
+      "Bash(npm run validate:tests*)",
       "Bash(npm run typecheck)",
       "Bash(npm run verify)",
-      "Bash(npm run test:selftest)",
       "Bash(npx playwright test --list*)",
       "Bash(git status)",
       "Bash(git diff*)",
+      "PowerShell(npm run fetch:swagger*)",
+      "PowerShell(npm run fetch:brd*)",
+      "PowerShell(npm run modules:suggest)",
+      "PowerShell(npm run modules:check)",
+      "PowerShell(npm run otp:check)",
+      "PowerShell(npm run generate*)",
+      "PowerShell(npm run update*)",
+      "PowerShell(npm run validate:tests*)",
+      "PowerShell(npm run typecheck)",
+      "PowerShell(npm run verify)",
+      "PowerShell(npx playwright test --list*)",
+      "PowerShell(git status)",
+      "PowerShell(git diff*)",
       "mcp__atlassian"
     ],
     "ask": [
-      "Bash(npm run spec:accept)",
+      "Bash(npm run modules:apply)",
+      "PowerShell(npm run modules:apply)",
+      "Bash(npm run session:refresh*)",
       "Bash(npm run test*)",
       "Bash(npx playwright test*)",
       "Bash(git commit*)",
-      "Bash(git push*)"
+      "Bash(git push*)",
+      "PowerShell(npm run session:refresh*)",
+      "PowerShell(npm run test*)",
+      "PowerShell(npx playwright test*)",
+      "PowerShell(git commit*)",
+      "PowerShell(git push*)"
     ],
     "deny": [
       "Read(./.env)",
-      "Read(./.env.*)",
-      "Read(./test-data/seeded/*.local.json)"
+      "Read(./.env.local)",
+      "Read(./.env.dev)",
+      "Read(./.env.stage)",
+      "Read(./.env.prod)",
+      "Read(./.env.*.local)",
+      "Read(./runtime/**)"
     ]
   }
 }

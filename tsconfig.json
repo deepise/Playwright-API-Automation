@@ -3,7 +3,7 @@
     "target": "ES2022",
     "module": "commonjs",
     "moduleResolution": "node",
-    "lib": ["ES2022"],
+    "lib": ["ES2022", "DOM"],
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "noImplicitOverride": true,
@@ -14,18 +14,10 @@
     "baseUrl": ".",
     "paths": {
       "@config/*": ["config/*"],
-      "@core/*": ["src/core/*"],
-      "@clients/*": ["src/clients/*"],
-      "@contracts/*": ["src/contracts/*"],
-      "@requirements/*": ["src/requirements/*"],
-      "@traceability/*": ["src/traceability/*"],
-      "@flows/*": ["src/flows/*"],
-      "@assertions/*": ["src/assertions/*"],
-      "@data/*": ["src/data/*"],
-      "@fixtures/*": ["src/fixtures/*"]
+      "@core/*": ["src/core/*"]
     },
     "types": ["node"]
   },
-  "include": ["config", "src", "tests", "templates", "scripts", "playwright.config.ts"],
-  "exclude": ["node_modules", "reports", ".cache"]
+  "include": ["config", "src", "scripts", "tests", "playwright.config.ts"],
+  "exclude": ["node_modules", "reports", "runtime", "data"]
 }

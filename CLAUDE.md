@@ -1,114 +1,58 @@
-# CLAUDE.md — API test framework
+# CLAUDE.md: API test framework
 
-You maintain the API test suite in this repo. The framework is **application-agnostic**; everything
-specific to the application under test is in:
+Domain-agnostic API test framework. Claude **generates and updates** Playwright `.spec.ts` API tests locally; CI **only executes** them.
+
+> Build in progress: Phases 1–3 (config, source fetching, spec fixtures + auth) are done. See README "Build status". Prompts and templates arrive in Phase 4.
+
+## Tests
+
+- TypeScript specs only: `tests/api/<module>/*.spec.ts` (positive/negative), `tests/e2e/<module>/*.spec.ts` (flows). One `test()` per case. README §4 shows the shape; `tests/api/auth/*.spec.ts` are worked examples.
+- Import from the fixtures file (`import { test, expect, random, requireEnv, requirement } from '../../fixtures'`), never from `@playwright/test`. Use the `api`, `user`, `otp`, `auth` fixtures; never build URLs, headers or tokens by hand.
+- Title starts with a unique ID (`<MODULE>-API-001`, `<MODULE>-E2E-001`). Tag the type (`@positive`/`@negative`/`@e2e`) plus `@smoke`/`@regression`/`@security`/`@destructive` as fitting. Put BRD refs in `annotation: requirement('BRD 2.8.x')`.
+- Never put auth endpoints, tokens or OTPs in `.env` or code. Login and step-up are flows in `config/apps/<profile>/auth.flows.ts`, named in the profile's `auth`.
+- Leave `auth` at its default (`'auto'`: session, or recent MFA for `sensitiveEndpoints`). Set it only for auth negatives (`'none'`, `'invalid'`, `{ token }`).
+- Role-based app: a spec runs as one role, `test.use({ role: '<key>' })` (from the profile's `roles.list`; omitted = `roles.default`). Pick the role the BRD says performs the action. Use `user.username`/`user.password`, never env credential names. No role-permission (403 matrix) tests unless asked.
+- Tests that would lock a user use a dedicated user via `requireEnv('LOCKOUT_USERNAME', …)` (3 wrong passwords = 30 min lock). Never send a wrong password for a role user.
+- Error responses: assert status and the API's code, `await expect(res).toHaveStatus(400)` + `toHaveAppCode('0001')`, not just the status.
+- Every error response is checked with `await expect(res).toNotLeak([...])` (stack traces always; add the password / OTP that was sent).
+- A request that sends an OTP mail (login, resend, step-up challenge) goes through `otp.read(() => api.post(...))`, even if the code is unused; otherwise the late mail could be taken by the next test.
+- `tests/fixtures.ts`, `tests/_setup/*` and `src/runner/*` are generic: no per-module code there.
+- Skips: `test.skip(true, 'reason')` inside the test. BRD vs spec conflict: `test.fixme(true, 'conflict: …')`.
+
+## Sources (local only)
+
+| Source | Command | Output |
+|---|---|---|
+| OpenAPI spec | `npm run fetch:swagger` | `data/swagger/current.json`, `previous.json`, `diff-<ts>.json`; `state.json › latestDiff` |
+| BRD (Confluence tree) | `npm run fetch:brd` | `data/brd/<slug>.md` + `index.json` (`byModule` = module → page IDs) |
+
+Always fetch fresh before generating; never work from memory. Read a module's BRD pages via `data/brd/index.json › byModule`, not by guessing file names. Don't edit files under `data/` by hand.
+
+## Where things live
 
 | What | Where |
 |---|---|
-| App name, tag vocabulary (domains), error envelope, BRD ID patterns, active packs | `config/project.config.ts` |
-| Environments, auth strategies, pack settings | `config/environments/<env>.ts` |
-| API clients, request builders, merged `expect` | `src/app/` |
-| Domain pack rules (only if the pack is active) | `src/packs/<pack>/RULES.md` (imported below) |
+| Env (validated per group, never read `.env` itself) | `config/env.ts`, `.env.example` |
+| App under test: modules, swagger/BRD mapping, roles, sensitive endpoints | `config/apps/<APP_PROFILE>/app.profile.ts` |
+| Login / step-up flows (TypeScript) | `config/apps/<APP_PROFILE>/auth.flows.ts` |
+| Test fixtures, `expect` matchers | `src/runner/fixtures.ts`, `src/runner/matchers.ts` (re-exported by `tests/fixtures.ts`) |
+| Domain glossary and invariants | `config/apps/<APP_PROFILE>/domain-notes.md` |
+| Generic app-profile contract | `src/core/config/app-profile.schema.ts` |
 
-Read `config/project.config.ts` at the start of every task. Use only the domains/types/suites/modifiers it defines.
-
-## Sources of truth (always fetch fresh — never work from memory)
-
-| What | How you get it | Where it lands |
-|---|---|---|
-| API contract | `npm run spec:fetch` (live OpenAPI URL from the env config) | `.cache/openapi/endpoint-index.live.json` |
-| Accepted baseline | committed | `contracts/endpoint-index.json` |
-| Business requirements | **Atlassian MCP** → Confluence **page tree** (parent + child pages) | `requirements/brd/<module>/<pageId>.md` + `_tree.json` → `npm run brd:ingest -- <module>` → `requirements/<module>/<pageId>.requirements.json` |
-| Req ↔ endpoint mapping | you propose, humans approve | `traceability/<module>.map.yaml` |
-
-Read endpoints with `npm run spec:endpoint -- "<METHOD /path>"` (add `--live` for the live spec).
-**Do not read the raw OpenAPI JSON** unless the index lacks something you need.
-
-### Fetching a BRD (Confluence page tree) with the Atlassian MCP
-BRDs are a **parent page with child pages** (possibly grandchildren and folders), always referenced by
-**page ID**. A module's roots are in `traceability/<module>.map.yaml › brd.roots`.
-1. For each root page ID: fetch the page, then walk its descendants depth-first in Confluence tree
-   order (use the MCP's child/descendant-page tools; traverse folders, they have no body).
-   Honour `includeDescendants`, `maxDepth`, `excludePageIds`, and skip children whose title matches
-   `config/project.config.ts › brd.ignorePageTitlePatterns` (record them as skipped).
-2. For **every page** fetch the body **as Markdown** with its version, URL and parent, and write
-   `requirements/brd/<module>/<pageId>.md` (flat, one file per page) with exactly this front-matter:
-   ```
-   ---
-   pageId: "<id>"
-   title: "<page title>"
-   spaceKey: "<space key>"
-   version: <page version number>
-   url: "<page url>"
-   fetchedAt: "<ISO timestamp>"
-   source: atlassian-mcp
-   module: <module>
-   parentId: "<parent page id>"        # null for a root
-   rootPageId: "<root page id>"
-   ancestors: ["<root title>", "..."]   # titles from root down to the parent
-   childCount: <number of child pages/folders>
-   ---
-   ```
-3. Write `requirements/brd/<module>/_tree.json` (`BrdTreeManifest` in `src/requirements/types.ts`):
-   every node with pageId, title, type (page|folder), parentId, depth, version, path, and `skipped` reason.
-4. Run `npm run brd:ingest -- <module>` and read its warnings: Δ per page, IDs duplicated across child
-   pages, stale snapshots (pages removed from the tree) and pages missing a snapshot.
-5. If a task names a single child page or section, still refresh the whole module tree (cheap, and keeps
-   `_tree.json` truthful), then restrict your work to that page/section.
-6. If the MCP is unavailable: interactively, say so and stop — never invent requirements. In headless CI
-   (`CI=true`) the workflow has already refreshed the tree with `npm run brd:fetch-rest -- <module>`; use it.
+Run `npm run config:check` at the start of a task to see which env groups are configured and which modules exist.
 
 ## Non-negotiable rules
 
-1. **Templates.** New specs start from `templates/endpoint.spec.template.ts` or
-   `templates/e2e-flow.spec.template.ts`. Keep section order. Replace every placeholder
-   (`api.example`, `/resources`, `REQ-XXX-nnn`, domain `example`) and remove every `FILL` marker.
-2. **Traceability.** Every test: literal title `[REQ-ID] METHOD /path › <type> › <behaviour>` and a
-   `trace({...})` details object with *literal* values. Requirement IDs must exist in
-   `requirements/**`; endpoint keys in the endpoint index. Never invent a requirement ID.
-3. **No requirement → no business assertion.** Spec behaviour the BRD doesn't describe gets contract-only
-   tests (status, schema, auth), listed under "Gaps" and proposed under `schemaOnly`.
-4. **BRD vs spec conflict → don't pick a side.** Write the test to the BRD, add modifier `quarantine` and
-   `test.fixme(...)` with a comment naming the conflict, and report it.
-5. **Never weaken an assertion to make a test pass.** Never change expected statuses/codes without a BRD
-   or spec reason you can cite (requirement ID or spec diff line).
-6. **State:** every created entity → `cleanup.add(...)` on the next line. State-changing tests get
-   `destructive`; tests using the seeded pool get `seeded`. Non-idempotent POSTs carry an idempotency key
-   when the API supports one.
-7. **Clients:** tests call `api.<domain>.<operationId>()`; never `request.fetch` directly. Missing operation →
-   add it under `src/app/clients/<domain>/` following the conventions in `_example/example.client.ts`.
-8. **Secrets/PII:** never read `.env`, never hard-code tokens, real identifiers or personal data.
-9. **Baseline:** never run `npm run spec:accept` unless the prompt explicitly says to.
-10. **Scope:** framework core (`src/core`, `src/contracts`, `src/requirements`, `src/traceability`,
-    `src/flows`, `src/assertions`, `src/fixtures`) is application-agnostic — never put app or domain
-    logic there; it belongs in `src/app/` or a pack.
+1. **Core stays generic.** Nothing under `src/core`, `src/runner`, `scripts`, `prompts` or `templates` may name a domain (banking, accounts, transfers, …). Domain content belongs in `config/apps/<profile>/`.
+2. **Generation is local-only.** Never add a fetch or generation step to CI; never remove `assertLocalOnly()` from a local-only script.
+3. **Secrets.** Never read `.env` or `runtime/**`. Never hard-code tokens, credentials, OTPs or real personal data. Refer to variables by name.
+4. **No requirement → no business assertion.** Behaviour the BRD doesn't describe gets contract-only tests (status, schema, auth), and is reported as a gap.
+5. **BRD vs spec conflict:** don't pick a side. Write to the BRD, mark the test `test.fixme(true, 'conflict: …')`, and report the conflict.
+6. **Never weaken an assertion to make a test pass.**
+7. **Do not run tests against an environment unless asked.**
 
-## File naming & tags (detail: docs/CONVENTIONS.md)
-
-- Single endpoint: `tests/api/<domain>/<operation-id-kebab>.spec.ts` (one file per operation)
-- Flows: `tests/e2e/<flow-name-kebab>.flow.spec.ts`
-- `type` / `suites` / `domain` / `modifiers`: exactly the values in `config/project.config.ts › tags`
-
-## Definition of done (run all; fix until green)
+## Definition of done
 
 ```
-npm run typecheck
-npm run trace:check
-npx playwright test --list --project=api --project=e2e   # specs load
-npm run trace:reconcile -- <module>                      # when you touched a module
+npm run verify   # typecheck + validate:tests (IDs, folders, roles, endpoints; loads every spec)
 ```
-Do NOT run tests against the environment unless the prompt says so.
-
-## Your final summary (always this shape)
-
-1. **Sources** – spec version + sha (`.cache/openapi/live.meta.json`); BRD root page(s), pages used + versions.
-2. **Changes** – files created/updated, tests added/updated/removed per type.
-3. **Mismatches** – BRD↔spec findings (reconcile codes), each with requirement ID, page and endpoint.
-4. **Gaps / questions for the BA or API team.**
-5. **Commands run** and their result.
-
-## Active domain packs
-Rules of the packs listed in `config/project.config.ts › packs`. Remove the import line when a pack is
-deactivated; add one per new pack.
-
-@src/packs/banking/RULES.md
