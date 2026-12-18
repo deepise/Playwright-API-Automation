@@ -1,307 +1,215 @@
-# API Test Framework
+# InsightBox API Test Framework
 
-A domain-agnostic API test framework. **Generation happens locally** and **CI only executes**:
+Automated tests for the InsightBox API, written with **Playwright** (TypeScript).
 
-- **Locally**, Claude Code fetches the live OpenAPI spec and the Confluence BRD, diffs the spec against the last saved copy, and writes or updates Playwright `.spec.ts` API tests from reusable prompt templates.
-- **In CI**, Playwright runs the committed specs. Each role logs in once per run and its session is reused by every test; you get an HTML/JSON report and an exit code for gating.
+- **Claude Code writes the tests for you** on your computer, from the API spec (Swagger) and the
+  requirements (BRD pages in Confluence).
+- **You review, run and commit** them.
+- **CI only runs** the committed tests (CI setup is Phase 5, next).
 
-The app under test is described in `config/apps/<APP_PROFILE>/` (here `banking/`, the name of the original example; it now describes the InsightBox API). The core framework never names a domain.
-
-> **Build status:** Phases 1–3 of 5 are done. Commands for later phases exist but print "arrives in Phase N".
-
-| Phase | Delivers | Status |
-|---|---|---|
-| 1 | Folder structure, env loader, app-profile contract, banking profile, CI guard | ✅ |
-| 2 | `fetch:swagger` (fetch, diff, rotate) and `fetch:brd` (recursive, incremental) | ✅ |
-| 3 | `.spec.ts` fixtures (`api`, `user`, `otp`, `auth`) and matchers; login / step-up flows (login → email OTP → verify → session; recent MFA); session cache per role; auth test suite | ✅ |
-| 4 | Prompts, templates, `generate` / `update` | ⏳ |
-| 5 | CI workflow (schedule + manual), reporting polish, scheduled suite | ⏳ |
+> **Build status:** Phases 1–4 of 5 are done: setup, fetching the spec and BRD, login with email OTP
+> for 4 roles, the auth test suite, and test generation with Claude. **Phase 5 (CI) is next.**
 
 ---
 
-## 1. Setup
+## Quick start
 
 ```bash
 npm install
-cp .env.example .env     # then fill in values
-npm run config:check     # shows which env groups are configured and validates the app profile
-npm run verify           # typecheck + validate:tests (no network)
+cp .env.example .env                                 # fill it in: see docs/1-getting-started.md
+npm run config:check                                 # is .env complete?
+npm run otp:check                                    # can we read the OTP emails?
+npx tsx scripts/refresh-session.ts --all-roles       # log in every role once
+npm run test:auth                                    # run the login/OTP tests (~29 pass, 3 skip)
+npm run report:open                                  # look at the report
 ```
 
-API tests need no browser, so `npx playwright install` is not required.
+New here? Follow **[docs/1-getting-started.md](docs/1-getting-started.md)** step by step.
 
-`config:check` prints variable **names** and problems only, never values. You only need to fill the groups for the commands you use:
+---
 
-| Env group | Needed by |
+## What do you want to do?
+
+| I want to... | Do this |
 |---|---|
-| runtime (`ENV`, `APP_PROFILE`, `BASE_API_URL`) | everything |
-| swagger (`SWAGGER_URL`, …) | `fetch:swagger`: local only |
-| confluence (`CONFLUENCE_*`) | `fetch:brd`: local only |
-| auth (session cache settings) | test runs, `session:refresh` |
-| role users (`<PREFIX>_USERNAME`, `<PREFIX>_PASSWORD`, optional `<PREFIX>_EMAIL`, one set per role in the profile) | test runs, `session:refresh` (a role without them: its tests are skipped) |
-| otp (`OTP_SOURCE`, `IMAP_*`, `OTP_*`) | test runs, `session:refresh` (reading the OTP email) |
+| Set up the project | [1. Getting started](docs/1-getting-started.md) |
+| Understand how it all works | [2. How it works](docs/2-how-it-works.md) |
+| Bring the tests up to date after a deployment | `npm run sync`, then paste the prompt it prints into Claude Code: [After a deployment](#after-a-deployment) |
+| Get tests written for one module | In Claude Code type `/generate-tests <module>`: [4. Generating tests](docs/4-generating-tests-with-claude.md) |
+| Write or fix a test by hand | [3. Writing tests](docs/3-writing-tests.md) |
+| See how many endpoints and tests there are, per module | `npm run stats` |
+| Find out why tests failed or were skipped (bug or not?) | read the triage printed after the run, or type `/triage-failures` in Claude Code: [Triage](docs/5-running-tests-and-reports.md#why-did-a-test-fail-is-it-a-bug-triage) |
+| Look up a command | [All commands](#all-commands) |
+| Run tests and read the report | [5. Running tests and reports](docs/5-running-tests-and-reports.md) |
+| Look up an `.env` variable or a profile setting | [6. Configuration](docs/6-configuration.md) |
+| Fix an error | [7. Troubleshooting](docs/7-troubleshooting.md) |
+| Change the framework itself | [8. Internals](docs/8-internals.md) |
 
-> **Windows PowerShell 5.1:** it drops a bare `--` before passing arguments to npm, so `npm run x -- --flag` loses `--flag`. Use `npm run x -- -- --flag`, or call the script directly: `npx tsx scripts/refresh-session.ts --fresh`.
+---
 
-## 2. Project structure
+## How it works in 30 seconds
 
 ```
-.env.example                    all variables, documented (copy to .env, gitignored)
-config/
-  env.ts                        generic env loader, validated per group
-  apps/
-    banking/                    ← the ONLY app-specific config folder (describes the app under test)
-      app.profile.ts            modules, swagger/BRD mapping, roles, auth settings, sensitive endpoints
-      auth.flows.ts             login and step-up flows (TypeScript; used for sessions AND tested by the auth specs)
-      domain-notes.md           glossary + invariants injected into prompts
-      test-data.rules.json      domain test-data rules
-src/
-  core/
-    config/                     app-profile schema + loader, module mapping (generic)
-    swagger/                    OpenAPI normaliser, schema flattening, spec diff
-    brd/                        Confluence client, storage-format → Markdown
-    http/                       ApiClient (auth per role, Origin, retries, masked request log), secret masking
-    auth/                       session manager (cache, expiry, locks), flow contract, OTP providers + otp.read()
-    net/                        HTTP helper for the fetch scripts
-    util/                       random test values
-  runner/
-    fixtures.ts                 Playwright fixtures: role, user, api, otp, auth
-    matchers.ts                 expect(res).toHaveStatus / toHaveAppCode / toNotLeak / toRespondWithin
-scripts/                        config-check, otp-check, fetch-swagger, fetch-brd, map-modules, refresh-session, validate-tests, generate/update (Phase 4)
-prompts/  templates/            Phase 4
-data/
-  swagger/                      current.json, previous.json, diff-<ts>.json, state.json (committed)
-  brd/                          <page-slug>.md + index.json (committed)
-tests/
-  fixtures.ts                   what every spec imports: test, expect, random, requireEnv, requirement
-  _setup/session.setup.ts       logs every configured role in once per run (or reuses its session)
-  api/<module>/*.spec.ts        standalone positive/negative tests
-  e2e/<module>/*.spec.ts        multi-step flow tests
-runtime/                        session.json, OTP bookkeeping, locks (gitignored)
-reports/                        html/, results.json, test-results/ (gitignored)
-playwright.config.ts
+ Swagger spec ─┐                                        ┌─► npm run test:ci  ─► HTML report
+               ├─► Claude Code ─► tests/*.spec.ts ─► git┤
+ Confluence BRD┘   (on your PC)    (you review)         └─► CI (Phase 5)
 ```
 
-## 3. Fetching sources (local only)
+1. **Before tests run**, every role (SuperAdmin, SalesHead, Sales Manager, Sales Executive) logs in
+   **once**: username + password → OTP read from the shared mailbox → token. The token is saved and
+   reused by all tests (24 hours on dev).
+2. **Each test** sends requests with the `api` helper. It adds the URL, the token and the `Origin`
+   header, and does the extra OTP check (step-up) for sensitive endpoints by itself.
+3. **Each test checks** the status and the API's own error code (`appCode`), and that error answers
+   leak nothing.
 
-### `npm run fetch:swagger`
-
-1. Downloads `SWAGGER_URL`. JSON or YAML; Swagger 2.0, OpenAPI 3.0 and 3.1 all work. If the URL returns the Swagger UI HTML page instead of the spec, you get a clear error.
-2. Sorts keys so that re-ordering alone is never reported as a change, and hashes the result.
-3. **Unchanged** (same hash): nothing is rewritten.
-4. **Changed:**
-   - writes `data/swagger/diff-<timestamp>.json`
-   - rotates the files: `history/` ← `previous.json` ← `current.json` ← new spec
-   - records `latestDiff` in `state.json`
-
-On the first run it saves a baseline only, because there is nothing to compare against yet.
-
-The diff lists:
-- **added** and **removed** endpoints
-- **changed** endpoints, with one entry per change: path-parameter renames, added, removed or now-required parameters, request and response fields (added or removed, type or format changes, newly required or optional fields, enum values, constraints), status codes, content types, and security
-- a `breaking` flag on each change
-- **`affectedModules`**, which maps each module to the endpoints that changed. Update mode (Phase 4) uses it to touch only those tests.
-
-`$ref`, `allOf`, `oneOf`/`anyOf` and recursive schemas are resolved. An endpoint whose path parameter was renamed (`/accounts/{id}` → `/accounts/{accountId}`) is reported as **changed**, not as removed and added.
-
-### `npm run fetch:brd` (add `-- --force` to re-pull everything)
-
-1. Reads each root page in `CONFLUENCE_PARENT_PAGE_ID` and walks all child pages depth-first, in Confluence order, following pagination.
-2. Skips pages whose title matches `brdTree.excludeTitlePatterns` in the app profile, together with everything under them, and records them as skipped. It also stops at `brdTree.maxDepth`.
-3. **Incremental:** a page body is downloaded again only when its `version.number` changed.
-4. Converts each page from Confluence storage format to Markdown: tables, lists, code blocks, info, note and warning panels, statuses, task lists, page links and images. Navigation macros such as the table of contents are dropped.
-5. Writes `data/brd/<title-slug>.md` (front-matter plus the body) and `data/brd/index.json` (page ID → title, file, version, parent, ancestors, **modules**).
-6. Deletes files for pages that are no longer in the tree and reports them. Git keeps the history.
-
-**How pages map to modules:**
-- A page listed in `brd.pageIds`, or with an ancestor listed there, always maps to that module.
-- Otherwise its own title is matched against `brd.titlePatterns`.
-- If its own title matches nothing, it inherits the modules of its nearest ancestor whose title matched.
-
-### Setting up modules: `npm run modules:suggest` / `modules:apply` / `modules:check`
-
-These read `data/swagger/current.json` and `data/brd/index.json`, so run `fetch:swagger` and `fetch:brd` first. They are local only.
-
-| Command | What it does | Changes files? |
-|---|---|---|
-| `npm run modules:suggest` | Previews three things. **(1) Modules:** one per Swagger tag, or per path prefix for untagged endpoints; keeps the auth module and modules that already match endpoints. **(2) BRD pages by content:** a page that mentions API paths goes to the module owning them (`brd.pageIds`), and a wrong title match is overruled (`brd.excludePageIds`); parent and overview pages are left alone. **(3) Sensitive endpoints:** every operation whose spec documents `sensitiveEndpointsFromSpec` (here `403` / `2009`, "recent MFA required"). | no |
-| `npm run modules:apply` | Writes all three into `app.profile.ts` (backup in `.work/`), runs `fetch:brd` again, then runs the check. Safe to re-run after every `fetch:swagger`/`fetch:brd`; your manual `pageIds`/`excludePageIds` are kept. | yes |
-| `npm run modules:check` | Runs `fetch:brd` again and reports: modules with no endpoints, modules with no BRD pages, endpoints in no module, unmapped BRD pages, and `sensitiveEndpoints` that match nothing. | `data/brd/` only |
-
-Typical loop: run `modules:apply`, fix anything it reports by hand in `app.profile.ts` (`titlePatterns`, `pageIds`, nicer keys and titles), then run `modules:check`. Repeat until it says **"Looks right"**. Unmapped general pages such as a glossary or overview are fine.
-
-The command lists every unmapped page so you can add a pattern for it.
-
-> **Limitation:** this uses the Confluence v1 child-page API, which doesn't list Cloud **folders**. If your BRD tree uses folders, the fetch needs switching to the v2 API.
-
-## 4. Writing tests (`.spec.ts`)
-
-Tests are plain Playwright specs: one `test()` per case, in `tests/api/<module>/*.spec.ts` (single endpoint, positive/negative) or `tests/e2e/<module>/*.spec.ts` (multi-step flows). They import everything from [tests/fixtures.ts](tests/fixtures.ts):
+A test looks like this:
 
 ```ts
-import { test, expect, random, requirement } from '../../fixtures';
-
-test.describe('POST /api/v1/users/departments', () => {
-  test.use({ role: 'sales-head' });   // optional: run as this role (default: roles.default)
-
-  test('USERS-API-001 a new department is created',
-    { tag: ['@positive', '@regression'], annotation: requirement('BRD 2.8.12') },
-    async ({ api }) => {
-      const res = await api.post('/api/v1/users/departments', { data: { name: `QA ${random.string(6)}` } });
-      await expect(res).toHaveStatus(201);
-      expect((await res.json()).data.name).toMatch(/^QA /);
+test('USERS-API-002 a missing name is a validation error (400 / 0001)',
+  { tag: ['@negative', '@regression'], annotation: requirement('BRD 3.5.3.5') },
+  async ({ api }) => {
+    const res = await api.post('/api/v1/users/departments', {
+      data: { departmentCode: 'QA_X1' },                 // "name" is missing on purpose
+      headers: { 'Idempotency-Key': random.uuid() },
     });
-
-  test('USERS-API-002 a missing name is a validation error (400 / 0001)',
-    { tag: ['@negative', '@regression'] },
-    async ({ api }) => {
-      const res = await api.post('/api/v1/users/departments', { data: {} });
-      await expect(res).toHaveStatus(400);
-      await expect(res).toHaveAppCode('0001');
-      await expect(res).toNotLeak();
-    });
-});
+    await expect(res).toHaveStatus(400);
+    await expect(res).toHaveAppCode('0001');
+    await expect(res).toNotLeak();
+  });
 ```
 
-**Fixtures** (from [src/runner/fixtures.ts](src/runner/fixtures.ts)):
+---
 
-| Fixture | What it gives you |
+## After a deployment
+
+One command, one paste:
+
+```
+npm run sync
+```
+
+1. It downloads the live Swagger spec and the BRD, and compares the spec with the previous one.
+2. It works out what the tests need and writes the plan to `.gen/sync/PLAN.md`.
+3. It prints a prompt (and copies it to the clipboard on Windows). Paste it into Claude Code in
+   VS Code. The prompt starts with the skill that fits:
+
+| What `sync` found | Prompt starts with | Claude does |
+|---|---|---|
+| Endpoints without tests: whole modules (the first time: all of them), or gaps in partly tested modules | `/setup-tests` | writes their tests, one module at a time: positive, negative, E2E flows |
+| New endpoints only | `/generate-tests` | writes tests for the new endpoints, in the right module |
+| Changed or removed endpoints only | `/update-tests` | updates or retires only the tests that use them |
+| Both new and changed endpoints | `/sync-tests` | both of the above |
+| Nothing | (no prompt) | "Nothing to do" |
+
+New endpoints that belong to no module yet are placed first: Claude adds them to the right module (or
+a new one) in the app profile, then writes their tests. You approve the `modules:apply` step.
+When Claude is done: review the tests, run them against dev if you like, commit.
+Details: [4. Generating tests](docs/4-generating-tests-with-claude.md#after-a-deployment-npm-run-sync).
+
+---
+
+## What to type into Claude Code
+
+| You type | Claude does |
 |---|---|
-| `api` | `api.get/post/put/patch/delete(path, options)`: base URL, `Origin` and the role's login added for you. Returns a Playwright `APIResponse`. |
-| `user` | the role's test user: `username`, `password`, `email`, `deviceId`. The test is skipped if that role isn't configured in `.env`. |
-| `otp` | `const { response, code } = await otp.read(() => api.post(...))`: sends the request and returns the code from the OTP email it caused |
-| `auth` | `auth.login()` / `auth.stepUp()`: run the app's login / step-up flow as a test (used by the auth e2e specs) |
-| `role` | option: `test.use({ role: 'sales-manager' })` |
+| (the prompt `npm run sync` printed) | applies the plan: see [After a deployment](#after-a-deployment) |
+| `/setup-tests` | first tests for every module that has none |
+| `/generate-tests` | shows all modules with their test coverage, asks which one |
+| `/generate-tests users` | fetches fresh sources, plans the cases, writes the tests, checks them, reports gaps and conflicts |
+| `/generate-tests users --uncovered` | the same, only for endpoints without tests |
+| "generate tests for users, show me the plan first" | stops after the plan for your review |
+| `/update-tests` | after an API change: updates only the tests of the endpoints that changed |
+| `/triage-failures` | after a run: decides per failed test whether it is an API bug, an out-of-date test, a BRD vs spec conflict or the environment; writes bug reports |
+| "run the users tests" | runs them against your environment (only when you ask) |
 
-**Request options:** `data` (object = JSON; a string is sent as-is, e.g. malformed JSON), `params` (query), `pathParams` (fills `{name}` in the path), `headers`, `omitHeaders` (e.g. `['Origin']`), `form`, `multipart`, `contentType`, `timeout`, and:
-- **`auth`**: `'auto'` by default, which sends the role's session, or the recent-MFA session for endpoints in the profile's `sensitiveEndpoints`. For auth negatives: `'none'`, `'invalid'` (a random token) or `{ token }` (a specific token, e.g. an expired one). `'session'` / `'fresh'` force one.
-- **`retry: false`**: turns off the automatic retry. Normally, when the session has expired (`auth.session.expiredWhen`, here `401 / 1020`) the client logs in again and retries once, and when recent MFA is stale (`403 / 2009`) it runs step-up and retries once.
+Details: [4. Generating tests](docs/4-generating-tests-with-claude.md).
 
-**Matchers** (failure messages show the request and the masked response body):
-- `await expect(res).toHaveStatus(200)` or `([400, 401])`
-- `await expect(res).toHaveAppCode('1001')` or `(['0001', '1001'])`: the profile's `errorCodeField`, here `appCode`
-- `await expect(res).toNotLeak([user.password])`: stack traces and exception text are always checked; add the secrets that were sent
-- `await expect(res).toRespondWithin(5000)`
+---
 
-**Helpers:** `random.string(n) | digits(n) | int(a, b) | uuid() | email()`; `requireEnv('LOCKOUT_USERNAME')` returns env values or skips the test; `requirement('BRD 2.8.2')` adds traceability annotations.
+## All commands
 
-**Conventions** (checked by `npm run validate:tests`, offline):
-- The title starts with a unique ID: `<MODULE>-API-001`, `<MODULE>-E2E-001`.
-- Each test has a type tag (`@positive`, `@negative` or `@e2e`); add `@smoke`, `@regression`, `@security`, `@destructive`, `@scheduled` (also run in the scheduled suite) or `@slow` as they fit. `@slow` is for tests with long waits: they are left out of `test:auth` / `test:ci` and run only with `test:scheduled`.
-- Specs live in a folder named after a module of the profile.
-- `test.use({ role })` names a role of the profile.
-- Specs import from `fixtures`, never from `@playwright/test`. They never read `process.env` (use `requireEnv` or `user`) and never contain tokens.
-- Every `api.<method>('/path')` should exist in `data/swagger/current.json` (otherwise a warning).
-- To skip or quarantine a test: `test.skip(true, 'reason')` / `test.fixme(true, 'reason')` at the top of the test.
+"Calls" says what a command talks to. Commands marked *local only* refuse to run in CI.
 
-## 5. Authentication: login and step-up are flows
+**Setup and checks**
 
-The auth endpoints are **not** configured in `.env`. They are written once, in TypeScript, in [config/apps/banking/auth.flows.ts](config/apps/banking/auth.flows.ts), and the profile's `auth` names them:
-
-| Flow | Steps | Gives |
+| Command | What it does | Calls |
 |---|---|---|
-| `login` | `POST /api/v1/identity/login` → OTP from email → `POST /api/v1/identity/mfa/verify` (BRD 2.8.2) | access token (expiry from the response) |
-| `stepUp` | `step-up/mfa/challenge` (with session) → OTP from email → `step-up/mfa/verify` (BRD 2.8.28) | recent MFA on the **same** token (15 min) |
+| `npm run config:check` | checks `.env` and the app profile; lists the modules | nothing |
+| `npm run otp:check` | checks the OTP mailbox step by step | mailbox |
+| `npm run session:refresh` | log in again now (`-- --all-roles`, `--role <key>`, `--status`, `--fresh`) | API, mailbox |
 
-Every response in a flow is asserted. The same functions are used in two places:
-- **To get sessions:** the session manager runs `login` for a role that has no valid session, and `stepUp` when a sensitive call needs recent MFA. A broken login endpoint therefore fails loudly wherever it happens.
-- **As tests:** `AUTH-E2E-001` ([tests/e2e/auth/login.spec.ts](tests/e2e/auth/login.spec.ts)) calls `auth.login()` and `AUTH-E2E-002` ([tests/e2e/auth/step-up.spec.ts](tests/e2e/auth/step-up.spec.ts)) calls `auth.stepUp()`. The negative cases are in [tests/api/auth/](tests/api/auth/) (`AUTH-API-001` to `037`).
+**After a deployment: sources and generation** (local only)
 
-**Step-up (`freshToken.mode: 'session-mfa'`).** Here step-up issues **no new token**. It re-confirms the current session.
-- Sensitive endpoints, meaning those documenting `403 / 2009` and listed in `sensitiveEndpoints`, are sent with the session token.
-- The session manager tracks how long the MFA stays recent. The login MFA counts (`loginCountsAsFresh`), so right after a login no step-up is needed.
-- If the server still answers `403 / 2009` (`staleWhen`), the client runs `stepUp` once and retries the request.
-- For APIs that issue a separate fresh token, use `mode: 'token'` and return `{ token }` from the flow.
-
-**Every request** gets the profile's `defaultHeaders`, here `Origin: {{env.API_ORIGIN}}`; login, verify and refresh refuse requests without a trusted Origin. A request can drop one with `omitHeaders: ['Origin']`. `user.deviceId` (the `clientDeviceId`) is `<PREFIX>_DEVICE_ID`, or a stable value derived from the role's user.
-
-**Roles.** The app is role-based. `app.profile.ts › roles` lists the roles and a `default` one:
-
-| Role | Key (`test.use({ role })`) | Env vars |
+| Command | What it does | Calls |
 |---|---|---|
-| SuperAdmin (default) | `super-admin` | `SUPER_ADMIN_USERNAME`, `SUPER_ADMIN_PASSWORD`, `SUPER_ADMIN_EMAIL` |
-| SalesHead | `sales-head` | `SALES_HEAD_*` |
-| Sales Manager | `sales-manager` | `SALES_MANAGER_*` |
-| Sales Executive | `sales-executive` | `SALES_EXECUTIVE_*` |
+| `npm run sync` | **the main one**: fetch spec + BRD, compare, write `.gen/sync/PLAN.md`, print the prompt for Claude | spec URL, Confluence |
+| `npm run sync -- --offline` | the same plan again without fetching (e.g. after `modules:apply`) | nothing |
+| `npm run fetch:swagger` | download the API spec only; writes a diff if it changed | spec URL |
+| `npm run fetch:brd` | download the BRD pages only (changed pages only) | Confluence |
+| `npm run modules:suggest` | preview how endpoints and BRD pages map to modules; changes nothing | nothing |
+| `npm run modules:apply` | write that mapping into the app profile, then re-fetch the BRD | Confluence |
+| `npm run modules:check` | re-fetch the BRD and report what is still unmapped | Confluence |
+| `npm run generate` | modules with endpoints, coverage, last generation date | nothing |
+| `npm run generate -- <module>` | write a generation brief (`--endpoint "METHOD /path"`, `--uncovered`, `--done`) | nothing |
+| `npm run update` | modules with spec changes not yet applied | nothing |
+| `npm run update -- <module>` | write an update brief (`--diff <file>`, `--done`) | nothing |
 
-- A spec runs as one role, set with `test.use({ role: 'sales-manager' })`. Without it, tests run as the default role.
-- The login flow is the same for every role. The `session-setup` project logs **every configured role** in once per run (or reuses its cached session), and every test reuses those sessions.
-- All roles share **one** OTP mailbox (`IMAP_*`). When `<PREFIX>_EMAIL` is set, the OTP email must also be addressed to that role, for example `qa+saleshead@…`.
-- A role whose username or password isn't set: its tests are **skipped**, with a reason naming the missing variables.
-- The report shows each test's role as an annotation.
+**Numbers and checks before a commit**
 
-**How the session manager works** ([src/core/auth/session-manager.ts](src/core/auth/session-manager.ts)):
-- **Caching:** tokens are kept in memory and in `runtime/session.json` (gitignored). Each cached token is keyed by a hash of base URL, profile, role and that role's username, so a dev token is never sent to stage and one role's token is never used for another role.
-- **Expiry:** taken from the response's expiry value, else the JWT `exp` claim, else the profile's `ttlMinutes`. A new token is obtained `SESSION_EXPIRY_SKEW_SECONDS` early. The fresh token is also capped at `maxAgeMinutes`.
-- **One login per role per run:** the `session-setup` project runs once before the `api`/`e2e` projects and gets a session for every configured role. A cached session that is still valid is reused without logging in. A file lock makes parallel workers wait for a single login, so only one OTP email is sent.
-- **Fresh tokens / recent MFA:** obtained the first time a sensitive endpoint needs one, then reused until close to expiry. In `session-mfa` mode they only count for the session token they were obtained with.
-- **One auth flow at a time:** a new login replaces the user's pending challenge, so every OTP flow, and each test of the `auth` project as a whole, runs under one shared `runtime/auth-flow.lock`. Auth tests and other workers' logins never overlap.
-- **Expired or revoked sessions:** if a request gets the profile's `auth.session.expiredWhen` answer (here `401 / 1020`), the token that was sent is dropped, the role logs in again and the request is retried once. Other `401`s (wrong OTP, wrong step-up code, …) are normal answers and are never retried.
-- **Auth suite results:** when `AUTH-E2E-001`/`002` pass, their session / recent MFA is cached for the rest of the run too.
-
-**OTP** ([src/core/auth/otp.ts](src/core/auth/otp.ts)):
-- `OTP_SOURCE=imap` reads the dedicated mailbox. Just before the request that triggers the OTP, it takes a mailbox lock shared by all workers and records which matching emails are already there.
-- It then accepts only a **new** email, extracts the code with `OTP_REGEX`, marks the email as read and records it as consumed. Flows never pick up each other's OTP, and differences between the mail server's clock and the runner's don't matter.
-- **Late emails:** an OTP email that was triggered but never read could arrive during the *next* test and be taken as its code. Two guards prevent this:
-  - Tests send OTP-triggering requests through `otp.read(...)`, which reads the email even when the test doesn't use the code.
-  - Any successful request to one of the profile's `auth.otpTriggers` that no `otp.read` is waiting for, or a test that stops between triggering and reading, is recorded in `runtime/otp-pending.json`. The next OTP flow first waits for that email (up to `OTP_WAIT_TIMEOUT_SECONDS`) and sets it aside.
-- `OTP_SUBJECT_FILTER` accepts several subjects separated by `|` when, for example, login and step-up emails have different subjects. `npm run otp:check` lists the last emails (digits masked) and marks those the filters match.
-- `OTP_SOURCE=static` uses `OTP_STATIC_VALUE`, for environments with a fixed OTP.
-
-**Test users:** 3 wrong passwords lock an account for 30 minutes (BRD 2.8.2). Wrong-password and lockout tests (`AUTH-API-003`, `AUTH-API-014`) therefore use a **dedicated throwaway user**, `LOCKOUT_USERNAME`/`LOCKOUT_PASSWORD`, and are skipped when it isn't set. No auth test sends a wrong password for a role user. Validation and Origin negatives use random identifiers. Auth tests run one at a time, as the default role.
-
-`DEBUG_AUTH=1` traces cache and lock decisions to stderr. Tokens are never printed.
-
-## 6. Running tests
-
-| Command | What |
-|---|---|
-| `npm run test:auth` | auth suite only (`auth` project), without `@slow` tests |
-| `npm run test:ci` | everything except `@slow`: `session-setup` → `api` + `e2e`, with `auth` alongside |
-| `npm run test:scheduled` | `@scheduled` + `@slow` tests, e.g. AUTH-API-027, which waits ~11 min for an OTP to expire |
-| `npx playwright test --grep @smoke` | by tag (`@positive`, `@negative`, `@e2e`, `@<module>`, `@<tag>`) |
-| `npm run session:refresh` | force a new session now (default role) |
-| `npx tsx scripts/refresh-session.ts --role sales-head` / `--all-roles` | the same for one role / for every configured role |
-| `npx tsx scripts/refresh-session.ts --fresh` / `--status` | force a new fresh token / show cached token state per role |
-| `npx playwright test tests/api/<module>` | one module's tests |
-| `npx playwright test --grep USERS-API-001` | one test by ID |
-
-Reports go to `reports/html/` (`npm run report:open`) and `reports/results.json`. Each test has a `steps.json` attachment with every request and response, with secrets masked (env values, tokens, OTPs).
-
-## 7. Adding another app (non-banking)
-
-1. Copy `config/apps/banking/` to `config/apps/<your-app>/`.
-2. Edit `app.profile.ts`: modules, roles (an app without roles declares one, e.g. `user`), swagger tags/prefixes, BRD title patterns, `auth` (module, session expiry answer, step-up mode, OTP-triggering endpoints), `errorCodeField`, sensitive endpoints.
-3. Rewrite `auth.flows.ts`: a `login` function that returns `{ token, expiresAt? }` and, if the app has step-up, a `stepUp` function.
-4. Write that app's auth specs under `tests/e2e/<auth-module>/` and `tests/api/<auth-module>/`.
-5. Set `APP_PROFILE=<your-app>` in `.env` and run `npm run config:check && npm run verify`.
-
-No core code changes.
-
-## 8. Local-only vs CI
-
-`fetch:swagger`, `fetch:brd`, `generate` and `update` call `assertLocalOnly()`. They exit with code 2 if they detect a CI marker (`CI`, `GITHUB_ACTIONS`, `GITLAB_CI`, `TF_BUILD`, `JENKINS_URL`, …). CI only runs `test:ci` / `test:scheduled`, which log in with each role's `<PREFIX>_USERNAME`/`_PASSWORD` and read the OTP over IMAP. Both sets of credentials come from CI secrets.
-
-## 9. Commands
-
-| Command | Where | What |
+| Command | What it does | Calls |
 |---|---|---|
-| `npm run config:check` | local | validate env groups + app profile |
-| `npm run otp:check` | local | check the OTP mailbox step by step (log in, folders, matching mails per role, last emails with digits masked) without calling the API |
-| `npm run validate:tests` | both | offline check of all specs (IDs, tags, folders, roles, imports, endpoints in the spec) |
-| `npm run fetch:swagger` | local | fetch spec → diff → rotate (`data/swagger/`) |
-| `npm run fetch:brd [-- --force]` | local | fetch BRD tree incrementally (`data/brd/`) |
-| `npm run modules:suggest` / `modules:apply` / `modules:check` | local | suggest / write / re-check the profile's modules against the spec and BRD |
-| `npm run session:refresh` | local / CI | get a new session by running the profile's login flow |
-| `npm run test:auth` / `test:ci` | local / CI | run tests |
-| `npm run generate -- <module>` / `update -- <module>` | local | Phase 4 |
-| `npm run test:scheduled` | CI | Phase 5 |
-| `npm run verify` | both | typecheck + `validate:tests` |
+| `npm run stats` | endpoints and tests per module: covered, positive, negative, E2E, totals (`-- --markdown`: also `reports/test-stats.md`) | nothing |
+| `npm run verify` | `typecheck` + `validate:tests`. **Run before every commit.** | nothing |
+| `npm run typecheck` | TypeScript check only | nothing |
+| `npm run validate:tests` | checks every spec: IDs unique, folders, roles, endpoints exist; counts tests by tag | nothing |
 
-## 10. What to type into Claude Code
+**Running tests**
 
-*(Finalised in Phase 4.)* The prompts will be:
+| Command | What it does | Calls |
+|---|---|---|
+| `npm run test:auth` | the auth tests (login, OTP, step-up), without `@slow` | API, mailbox |
+| `npm run test:ci` | all tests except `@slow` | API, mailbox |
+| `npm run test:scheduled` | `@scheduled` and `@slow` tests (long waits) | API, mailbox |
+| `npx playwright test tests/api/<module> tests/e2e/<module>` | one module's tests | API |
+| `npx playwright test --grep "<ID or @tag>"` | one test, or one tag | API |
+| `npx playwright test <folder> --list` | list the tests without running them | nothing |
+| `npm run triage` | why the last run's tests failed (likely bug / needs review / not a bug) and were skipped, with what to do; writes `reports/triage.md` (also printed after every run) | nothing |
+| `npm run report:open` | open the last HTML report | nothing |
 
-- `generate tests for <module>` (writes `.spec.ts` files)
-- `update tests for <module>`
-- `run the <module> tests` (local execution only, on request)
+**In Claude Code (skills)**: `/setup-tests`, `/generate-tests`, `/update-tests`, `/sync-tests`, `/triage-failures`.
+See [What to type into Claude Code](#what-to-type-into-claude-code).
+
+On **Windows PowerShell 5.1**, flags after `--` work for `sync`, `generate`, `update`, `stats`, `triage` and `session:refresh`. For
+other commands write `npm run x -- -- --flag` (PowerShell drops one `--`), or run the script directly:
+`npx tsx scripts/<name>.ts --flag`.
+
+---
+
+## Folder map
+
+```
+.env                      your secrets (never committed)            ← you fill this in
+config/apps/banking/      what InsightBox is: modules, roles, login steps, domain notes
+tests/api/<module>/       API tests (one endpoint per file)          ← generated + reviewed
+tests/e2e/<module>/       end-to-end flow tests                      ← generated + reviewed
+data/swagger/, data/brd/  downloaded spec and BRD (don't edit by hand)
+prompts/, templates/      how Claude writes tests
+docs/                     this guide
+reports/                  test reports (not committed)
+runtime/                  saved sessions, OTP bookkeeping (not committed)
+src/, scripts/            framework code (generic, rarely changed)
+```
+
+---
+
+## Rules everyone follows
+
+1. **No secrets in code.** Passwords, tokens and OTPs live only in `.env`; reports mask them.
+2. **Tests follow the BRD.** No BRD rule → only contract checks, reported as a gap. BRD and API
+   disagree → the test is marked `test.fixme('conflict: ...')` and the team decides.
+3. **Never weaken a check to make a test pass.** A red test is information.
+4. **Never send a wrong password for a role user** (3 wrong = 30 min lock).
+5. **Tests that change data are `@destructive`** and never run against `prod`.
+6. **Generating tests is local only.** CI only runs them.
+7. **`npm run verify` before every commit.**
