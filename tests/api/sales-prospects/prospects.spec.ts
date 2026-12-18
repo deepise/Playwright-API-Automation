@@ -1,13 +1,18 @@
 /**
- * Sales Pipeline prospects as a Super Admin: list, summary, details, create, edit, owner, archive and restore.
- * Sources: BRD 3.5.11.1 to 3.5.11.5, 3.5.11.8 to 3.5.11.11; flow 2.8.23.
- * Runs as: SuperAdmin (creates directly: ACCEPTED at once). Submissions for review are in submissions.spec.ts.
+ * Sales Pipeline prospects: list, summary, details, create, edit, owner, archive and restore.
+ * Sources: BRD 3.5.11.1 to 3.5.11.5, 3.5.11.8 to 3.5.11.11, 2.8.7; flow 2.8.23.
+ * Runs as the BRD's actors: the SuperAdmin (creates directly: ACCEPTED at once; restore is Super Admin only) for
+ * most cases, the input checks included, where the role does not matter; the Sales Head and the Sales Manager with
+ * their own rules in the last describe (create, owner choice within their downline, edit, archive, archived list),
+ * on a downline invited there (BRD 2.8.7). Submissions for review are in submissions.spec.ts.
+ * The hooks set up and clean up as the SuperAdmin.
  *
  * Prospects cannot be deleted: everything created here is archived at the end.
  * One worker and shared prospects, because the BRD allows 20 writes per user, route and minute.
  */
 import { test, expect, random, requirement, type ApiClient } from '../../fixtures';
 import { deactivateUser, newSalesUser } from '../../../config/apps/banking/test-users';
+import { userIdOf } from '../../../config/apps/banking/routing';
 
 const SUMMARY = '/api/v1/sales/prospects/summary';
 const OWNERS = '/api/v1/sales/prospects/eligible-owners';
@@ -129,14 +134,17 @@ async function owners(api: ApiClient): Promise<{ userId: string; displayName: st
 
 test.describe.configure({ mode: 'default' });
 
-test.beforeAll(async ({ api }) => {
+// `as('super-admin')`: a hook runs as the role of the test it serves, which may be another role here.
+test.beforeAll(async ({ as }) => {
+  const api = as('super-admin');
   shared = await add(api);
   archived = await add(api);
   const res = await archive(api, { reasonNote: 'QA archive' }, (await current(api, archived.prospectId)).etag, archived.prospectId);
   await expect(res).toHaveStatus(200);
 });
 
-test.afterAll(async ({ api }) => {
+test.afterAll(async ({ as }) => {
+  const api = as('super-admin');
   for (const prospectId of created.splice(0)) await archiveProspect(api, prospectId);
 });
 
@@ -786,3 +794,130 @@ test.describe('POST /api/v1/sales/prospects/{prospectId}/restore', { tag: '@sale
     await expect(res).toNotLeak();
   });
 });
+
+const WITHDRAW = '/api/v1/sales/prospects/{prospectId}/withdraw';
+
+/**
+ * The Sales Head's and the Sales Manager's own rules (BRD 3.5.11.1, 3.5.11.2, 3.5.11.5, 3.5.11.8, 3.5.11.10,
+ * 3.5.11.11):
+ *   - a Head creates directly (ACCEPTED) and may name as owner themself or a Manager or Executive of their downline;
+ *     edits an accepted prospect in place but not a pending submission (409 / 4103); archives; sees archived prospects;
+ *   - a Manager may make owner themself or an Executive of their downline, never a Head (422 / 4106); their archived
+ *     list is empty.
+ * The downline is built here (BRD 2.8.7): an Executive invited under the Sales Manager, a Manager under the Sales Head.
+ * Serial steps that share it: after a failure the remaining ones are skipped.
+ */
+test.describe('As the Sales Head and the Sales Manager', { tag: '@sales-prospects' }, () => {
+  test.describe.configure({ mode: 'serial' });
+  const invited: string[] = [];
+  let downlineExecutive = '';
+  let downlineManager = '';
+  let ownedByDownline: Bank = { prospectId: '', tenantId: '', tenantCode: '' };
+  let headsProspect = '';
+  let headsTenantCode = '';
+  let pending = '';
+
+  test.afterAll(async ({ as }) => {
+    if (pending) await withdrawPending(as('sales-executive'), pending);
+    const admin = as('super-admin');
+    for (const userId of invited.splice(0)) await deactivateUser(admin, userId);
+  });
+
+  test('SALES-PROSPECTS-API-098 set-up, Super Admin: a downline for the Sales Manager and the Sales Head, a prospect their Executive owns, and a pending submission', { tag: ['@positive', '@regression', '@destructive'], annotation: requirement('BRD 2.8.7', 'BRD 3.5.11.1') }, async ({ api, as, mail }) => {
+    downlineExecutive = (await newSalesUser(api, mail, { managerUserId: await userIdOf(as('sales-manager')) })).userId;
+    invited.push(downlineExecutive);
+    downlineManager = (await newSalesUser(api, mail, { roleCode: 'SALES_MANAGER', managerUserId: await userIdOf(as('sales-head')) })).userId;
+    invited.push(downlineManager);
+    const body = await prospectBody(api);
+    const res = await create(api, { ...body, sales: { ...body.sales, proposedOwnerUserId: downlineExecutive } });
+    await expect(res).toHaveStatus(201);
+    ownedByDownline = (await res.json()).data;
+    // A submission of the Sales Executive, still waiting for review (BRD 3.5.11.1); withdrawn by its maker at the end.
+    const maker = as('sales-executive');
+    const submitted = await maker.post(PROSPECTS, { data: await prospectBody(maker), headers: { 'Idempotency-Key': random.uuid() } });
+    await expect(submitted).toHaveStatus(201);
+    pending = (await submitted.json()).data.prospectId;
+  });
+
+  test.describe('as the Sales Head', () => {
+    test.use({ role: 'sales-head' });
+    test('SALES-PROSPECTS-API-099 a Head may choose as owner themself or a Manager or Executive of their downline, never another Head', { tag: ['@positive', '@regression'], annotation: requirement('BRD 3.5.11.5') }, async ({ api }) => {
+      const me = await userIdOf(api);
+      const items = await owners(api);
+      expect(items.map((p) => p.userId)).toContain(downlineManager);
+      for (const p of items.filter((o) => o.userId !== me)) expect(['SALES_MANAGER', 'SALES_EXECUTIVE']).toContain(p.positionCode);
+    });
+
+    test('SALES-PROSPECTS-API-100 a Head creates an ACCEPTED prospect at once, owned by a Manager of their downline', { tag: ['@positive', '@smoke', '@regression', '@destructive'], annotation: requirement('BRD 3.5.11.1', 'BRD 2.8.23') }, async ({ api }) => {
+      const body = await prospectBody(api);
+      const res = await create(api, { ...body, sales: { ...body.sales, proposedOwnerUserId: downlineManager } });
+      await expect(res).toHaveStatus(201);
+      const { data } = await res.json();
+      expect(data).toMatchObject({ admissionState: 'ACCEPTED', approvalRequestId: null, currentOwner: { userId: downlineManager } });
+      headsProspect = data.prospectId;
+      headsTenantCode = data.tenantCode;
+    });
+
+    test('SALES-PROSPECTS-API-101 a Head edits an accepted prospect in place', { tag: ['@positive', '@regression', '@destructive'], annotation: requirement('BRD 3.5.11.11') }, async ({ api }) => {
+      const { etag, body } = await editBody(api, headsProspect);
+      const res = await edit(api, { ...body, sales: { ...body.sales, leadRating: 'HOT' } }, etag, headsProspect);
+      await expect(res).toHaveStatus(200);
+      expect((await current(api, headsProspect)).data).toMatchObject({ leadRating: 'HOT', admissionState: 'ACCEPTED' });
+    });
+
+    test('SALES-PROSPECTS-API-102 a Head cannot edit a submission that waits for review (409 / 4103)', { tag: ['@negative', '@regression'], annotation: requirement('BRD 3.5.11.11') }, async ({ api }) => {
+      const { etag, body } = await editBody(api, pending);
+      const res = await edit(api, body, etag, pending);
+      await expect(res).toHaveStatus(409);
+      await expect(res).toHaveAppCode('4103');
+      await expect(res).toNotLeak();
+    });
+
+    test('SALES-PROSPECTS-API-103 a Head archives a prospect and finds it among the archived ones', { tag: ['@positive', '@regression', '@destructive'], annotation: requirement('BRD 3.5.11.8', 'BRD 3.5.11.2') }, async ({ api }) => {
+      const res = await archive(api, { reasonNote: 'QA archived by the Head' }, (await current(api, headsProspect)).etag, headsProspect);
+      await expect(res).toHaveStatus(200);
+      const list = await api.get(PROSPECTS, { params: { search: headsTenantCode, archiveStatus: 'ARCHIVED' } });
+      await expect(list).toHaveStatus(200);
+      expect((await list.json()).data.items.map((i: { prospectId: string }) => i.prospectId)).toEqual([headsProspect]);
+    });
+
+  });
+
+  test.describe('as the Sales Manager', () => {
+    test.use({ role: 'sales-manager' });
+    test('SALES-PROSPECTS-API-104 a Manager may choose as owner themself or an Executive of their downline', { tag: ['@positive', '@regression'], annotation: requirement('BRD 3.5.11.5') }, async ({ api }) => {
+      const me = await userIdOf(api);
+      const items = await owners(api);
+      expect(items.map((p) => p.userId)).toContain(downlineExecutive);
+      for (const p of items.filter((o) => o.userId !== me)) expect(p.positionCode).toBe('SALES_EXECUTIVE');
+    });
+
+    test('SALES-PROSPECTS-API-105 a Manager cannot make a Sales Head the owner (422 / 4106)', { tag: ['@negative', '@regression'], annotation: requirement('BRD 3.5.11.10') }, async ({ api, as }) => {
+      const res = await assign(api, await userIdOf(as('sales-head')), (await current(api, ownedByDownline.prospectId)).etag, ownedByDownline.prospectId);
+      await expect(res).toHaveStatus(422);
+      await expect(res).toHaveAppCode('4106');
+      await expect(res).toNotLeak();
+    });
+
+    test('SALES-PROSPECTS-API-106 a Manager takes over a prospect of their downline', { tag: ['@positive', '@smoke', '@regression', '@destructive'], annotation: requirement('BRD 3.5.11.10', 'BRD 2.8.23') }, async ({ api }) => {
+      const me = await userIdOf(api);
+      const res = await assign(api, me, (await current(api, ownedByDownline.prospectId)).etag, ownedByDownline.prospectId);
+      await expect(res).toHaveStatus(200);
+      expect((await res.json()).data).toMatchObject({ prospectId: ownedByDownline.prospectId, currentOwner: { userId: me }, previousOwnerUserId: downlineExecutive });
+    });
+
+    test('SALES-PROSPECTS-API-107 a Manager\'s list of archived prospects is empty', { tag: ['@positive', '@regression', '@security'], annotation: requirement('BRD 3.5.11.2') }, async ({ api }) => {
+      const res = await api.get(PROSPECTS, { params: { search: headsTenantCode, archiveStatus: 'ARCHIVED' } });
+      await expect(res).toHaveStatus(200);
+      expect((await res.json()).data.items).toEqual([]);
+    });
+
+  });
+});
+
+/** Clean-up: the maker withdraws a submission that still waits for review. */
+async function withdrawPending(maker: ApiClient, prospectId: string) {
+  const read = await maker.get(PROSPECT, { pathParams: { prospectId } });
+  if (read.status() !== 200 || (await read.json()).data.admissionState !== 'PENDING_REVIEW') return;
+  await maker.post(WITHDRAW, { pathParams: { prospectId }, data: {}, headers: both(read.headers()['etag'] ?? '') });
+}

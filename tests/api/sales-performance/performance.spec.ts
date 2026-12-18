@@ -1,7 +1,8 @@
 /**
  * Sales Performance: figures, ranking, pending targets and the CSV export.
  * Sources: BRD 3.5.11.36 to 3.5.11.39; flow 2.8.26. Read-only (the export is audited).
- * Runs as: SuperAdmin; the team-filter rules as Sales Manager and Sales Executive.
+ * Runs as: SuperAdmin; the scope and team-filter rules as Sales Head, Sales Manager and Sales Executive (BRD 3.5.11.36
+ * section 2: a Head sees the whole organisation and may choose a team, but has no export, 3.5.11.39).
  */
 import { test, expect, random, requirement, type ApiClient } from '../../fixtures';
 
@@ -86,6 +87,33 @@ test.describe('GET /api/v1/sales/performance/summary', { tag: '@sales-performanc
     await expect(res).toNotLeak();
   });
 
+  test.describe('as a Sales Head', () => {
+    test.use({ role: 'sales-head' });
+    test('SALES-PERFORMANCE-API-029 a Sales Head sees the whole organisation and may choose a team, but has no export', { tag: ['@positive', '@smoke', '@regression'], annotation: requirement('BRD 3.5.11.36', 'BRD 2.8.26') }, async ({ api }) => {
+      const data = await summary(api);
+      expect(data).toMatchObject({ period: { code: 'FY' }, scope: { kind: 'ORGANISATION', canFilterTeam: true, canExport: false } });
+      expect(data.teamOptions[0]).toMatchObject({ key: 'ALL', kind: 'ALL' });
+      expect((await summary(api, { team: 'ALL' })).scope.kind).toBe('ORGANISATION');
+      for (const kind of ['USER', 'TEAM']) {
+        const option = data.teamOptions.find((t: { kind: string }) => t.kind === kind);
+        if (option) expect((await summary(api, { team: option.key })).kpis.assigned).toBeGreaterThanOrEqual(0);
+      }
+    });
+
+    test('SALES-PERFORMANCE-API-030 a Sales Head sees the same organisation figures and teams as the Super Admin', { tag: ['@positive', '@regression'], annotation: requirement('BRD 3.5.11.36') }, async ({ api, as }) => {
+      const figures = async (client: ApiClient) => {
+        const { kpis, teamOptions } = await summary(client);
+        return { kpis, teams: teamOptions.map((t: { key: string }) => t.key) };
+      };
+      const admin = as('super-admin');
+      // Other tests change targets at the same time: read both back to back until nothing falls in between.
+      await expect
+        .poll(async () => { const [head, sa] = [await figures(api), await figures(admin)]; return JSON.stringify(head) === JSON.stringify(sa); }, { message: 'same figures and team options for both', timeout: 30_000 })
+        .toBe(true);
+    });
+
+  });
+
   test.describe('as a Sales Manager', () => {
     test.use({ role: 'sales-manager' });
     test('SALES-PERFORMANCE-API-009 a Sales Manager sees the team, without team filter or export; sending a team is refused (403 / 4130)', { tag: ['@positive', '@regression', '@security'], annotation: requirement('BRD 3.5.11.36', 'BRD 2.8.26') }, async ({ api }) => {
@@ -154,6 +182,21 @@ test.describe('GET /api/v1/sales/performance/ranking', { tag: '@sales-performanc
     await expect(res).toNotLeak();
   });
 
+  test.describe('as a Sales Head', () => {
+    test.use({ role: 'sales-head' });
+    test('SALES-PERFORMANCE-API-031 a Sales Head ranks the whole organisation and may choose a team', { tag: ['@positive', '@regression'], annotation: requirement('BRD 3.5.11.37') }, async ({ api }) => {
+      const { teamOptions } = await summary(api);
+      for (const team of ['ALL', teamOptions.find((t: { kind: string }) => t.kind === 'TEAM')?.key].filter(Boolean)) {
+        const res = await api.get(RANKING, { params: { team } });
+        await expect(res).toHaveStatus(200);
+        const { items, total } = (await res.json()).data;
+        expect(items.length).toBeLessThanOrEqual(total);
+        for (const i of items) expect(['SALES_HEAD', 'SALES_MANAGER', 'SALES_EXECUTIVE']).toContain(i.role);
+      }
+    });
+
+  });
+
   test.describe('as a Sales Executive', () => {
     test.use({ role: 'sales-executive' });
     test('SALES-PERFORMANCE-API-016 a Sales Executive may not choose a team (403 / 4130)', { tag: ['@negative', '@regression', '@security'], annotation: requirement('BRD 3.5.11.37') }, async ({ api }) => {
@@ -204,6 +247,21 @@ test.describe('GET /api/v1/sales/performance/pending', { tag: '@sales-performanc
     await expect(res).toHaveStatus(401);
     await expect(res).toHaveAppCode('1020');
     await expect(res).toNotLeak();
+  });
+
+  test.describe('as a Sales Head', () => {
+    test.use({ role: 'sales-head' });
+    test('SALES-PERFORMANCE-API-032 a Sales Head lists the pending targets of the whole organisation and of a chosen team', { tag: ['@positive', '@regression'], annotation: requirement('BRD 3.5.11.38') }, async ({ api }) => {
+      const { teamOptions } = await summary(api);
+      for (const team of ['ALL', teamOptions.find((t: { kind: string }) => t.kind === 'TEAM')?.key].filter(Boolean)) {
+        const res = await api.get(PENDING, { params: { team } });
+        await expect(res).toHaveStatus(200);
+        const { items, total } = (await res.json()).data;
+        expect(items.length).toBeLessThanOrEqual(total);
+        for (const i of items) expect(['OVERDUE', 'AT_RISK', 'ON_TRACK', 'ON_HOLD']).toContain(i.status);
+      }
+    });
+
   });
 
   test.describe('as a Sales Manager', () => {
@@ -268,5 +326,17 @@ test.describe('POST /api/v1/sales/performance/export', { tag: '@sales-performanc
     await expect(res).toHaveStatus(401);
     await expect(res).toHaveAppCode('1020');
     await expect(res).toNotLeak();
+  });
+
+  test.describe('as a Sales Head', () => {
+    test.use({ role: 'sales-head' });
+    test('SALES-PERFORMANCE-API-033 a Sales Head may not export (403 / 2008)', { tag: ['@negative', '@regression', '@security'], annotation: requirement('BRD 3.5.11.39') }, async ({ api }) => {
+      const res = await api.post(EXPORT, { data: { period: 'FY', team: 'ALL' } });
+      await expect(res).toHaveStatus(403);
+      await expect(res).toHaveAppCode('2008');
+      await expect(res).toNotLeak();
+      expect(res.headers()['content-type'] ?? '').not.toContain('text/csv');
+    });
+
   });
 });

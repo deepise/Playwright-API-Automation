@@ -1,6 +1,6 @@
 /**
  * A rejection reaches its maker in the app.
- * Sources: BRD 2.8.19, 2.8.23, 3.5.12.4. Runs as: Sales Executive and SuperAdmin, one step after the other.
+ * Sources: BRD 2.8.19, 2.8.23, 3.5.12.4. Runs as: Sales Executive (maker) and Sales Head (the routed reviewer), one step after the other.
  * Needs a Sales Head above the executive. The rejected QA prospect stays rejected.
  */
 import { test, expect, random, requirement, type ApiClient } from '../../fixtures';
@@ -78,16 +78,21 @@ test.describe('Rejection notice', { tag: '@notifications' }, () => {
 
   });
 
-  test('NOTIFICATIONS-E2E-002 step 2, Super Admin: rejects it', { tag: ['@e2e', '@regression', '@destructive'], annotation: requirement('BRD 2.8.23', 'BRD 3.5.12.4') }, async ({ api }) => {
-    const request = await api.get(APPROVAL, { pathParams: { approvalRequestId: mine.approvalRequestId } });
-    await expect(request).toHaveStatus(200);
-    const res = await api.post(REJECT, {
-      pathParams: { approvalRequestId: mine.approvalRequestId },
-      data: { reasonCode: 'OTHER', reviewNote: 'QA rejected' },
-      headers: { 'X-Approval-Version': (await request.json()).data.approvalVersion, 'Idempotency-Key': random.uuid() },
+  // The routed reviewer of an executive's prospect is the nearest Sales Head (BRD 3.5.11.1, 3.5.12.0 D6).
+  test.describe('step 2, Sales Head', () => {
+    test.use({ role: 'sales-head' });
+    test('NOTIFICATIONS-E2E-002 step 2, Sales Head: rejects it', { tag: ['@e2e', '@regression', '@destructive'], annotation: requirement('BRD 2.8.23', 'BRD 3.5.12.4') }, async ({ api }) => {
+      const request = await api.get(APPROVAL, { pathParams: { approvalRequestId: mine.approvalRequestId } });
+      await expect(request).toHaveStatus(200);
+      const res = await api.post(REJECT, {
+        pathParams: { approvalRequestId: mine.approvalRequestId },
+        data: { reasonCode: 'OTHER', reviewNote: 'QA rejected' },
+        headers: { 'X-Approval-Version': (await request.json()).data.approvalVersion, 'Idempotency-Key': random.uuid() },
+      });
+      await expect(res).toHaveStatus(200);
+      decidedAt = (await res.json()).data.decidedAt;
     });
-    await expect(res).toHaveStatus(200);
-    decidedAt = (await res.json()).data.decidedAt;
+
   });
 
   test.describe('step 3, Sales Executive', () => {

@@ -1,12 +1,15 @@
 /**
  * Active Clients: list, summary, filter options, details, edit, archive and restore.
  * Sources: BRD 3.5.11.27 to 3.5.11.30, 3.5.11.33 to 3.5.11.35; flow 2.8.25.
- * Runs as: SuperAdmin. Needs an eligible Sales user and saved organisation details to take a bank to its payment.
+ * Runs as: SuperAdmin (edit, archive and restore are Super Admin only). The clients belong to the sales-executive test
+ * user, who works the target and sends the payment details; the Super Admin confirms the payment. Needs saved
+ * organisation details. Who else sees contacts or invites: hr-admin-invitation.spec.ts.
  *
  * A client cannot be deleted: every QA bank is left archived (INACTIVE). Tests run one after the other because they
  * share two banks and the write budget (20 requests per user, route and minute).
  */
 import { test, expect, random, requirement, type ApiClient } from '../../fixtures';
+import { userIdOf } from '../../../config/apps/banking/routing';
 
 const CLIENTS = '/api/v1/sales/clients';
 const SUMMARY = '/api/v1/sales/clients/summary';
@@ -89,12 +92,19 @@ const PAYMENT_SEND = '/api/v1/sales/targets/{targetId}/payment-details/send';
 const PAYMENT_CONFIRM = '/api/v1/sales/targets/{targetId}/payment/confirm';
 const CLIENT_DEACTIVATE = '/api/v1/sales/clients/{tenantId}/deactivate';
 
-/** Takes a new bank through the sales flow until Confirm Payment makes it ACTIVE (BRD 2.8.24). Needs the organisation details. */
-async function newActiveBank(api: ApiClient, assigneeUserId?: string): Promise<Bank & { targetId: string }> {
+/**
+ * Takes a new bank through the sales flow until Confirm Payment makes it ACTIVE (BRD 2.8.24). Needs the organisation
+ * details. The Super Admin (`api`) assigns the target and confirms the payment (Super Admin only, BRD 3.5.11.24). The
+ * assignee works the target and sends the payment details (BRD 3.5.11.18, 3.5.11.23): pass their client; a user id
+ * (someone a test invited, who cannot sign in) or nothing leaves that to the Super Admin, who may act on any target.
+ */
+async function newActiveBank(api: ApiClient, assignee?: ApiClient | string): Promise<Bank & { targetId: string }> {
+  const worker = typeof assignee === 'object' ? assignee : api;
+  const assigneeUserId = typeof assignee === 'object' ? await userIdOf(assignee) : assignee;
   const bank = await newProspect(api);
   const targetId = await newTarget(api, bank.prospectId, assigneeUserId);
-  await moveStage(api, targetId, 'SUBSCRIPTION_REQUESTED');
-  const sent = await api.post(PAYMENT_SEND, { pathParams: { targetId }, data: { recipient: 'PRIMARY' }, headers: { 'Idempotency-Key': random.uuid() } });
+  await moveStage(worker, targetId, 'SUBSCRIPTION_REQUESTED');
+  const sent = await worker.post(PAYMENT_SEND, { pathParams: { targetId }, data: { recipient: 'PRIMARY' }, headers: { 'Idempotency-Key': random.uuid() } });
   await expect(sent).toHaveStatus(200);
   const paid = await api.post(PAYMENT_CONFIRM, { pathParams: { targetId }, headers: { 'If-Match': await targetEtag(api, targetId) } });
   await expect(paid).toHaveStatus(200);
@@ -140,14 +150,17 @@ let active: Client;
 let archived: Client;
 let prospect: Bank;
 
-test.beforeAll(async ({ api }) => {
-  active = await newActiveBank(api);
-  archived = await newActiveBank(api);
+// `as`: a hook runs as the role of the test it serves.
+test.beforeAll(async ({ as }) => {
+  const api = as('super-admin');
+  active = await newActiveBank(api, as('sales-executive'));
+  archived = await newActiveBank(api, as('sales-executive'));
   await expect(await deactivate(api, archived.tenantId)).toHaveStatus(200);
   prospect = await newProspect(api);
 });
 
-test.afterAll(async ({ api }) => {
+test.afterAll(async ({ as }) => {
+  const api = as('super-admin');
   if (active) await archiveClient(api, active.tenantId);
   if (prospect) await archiveProspect(api, prospect.prospectId);
 });

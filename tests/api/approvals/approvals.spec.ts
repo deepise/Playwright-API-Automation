@@ -1,7 +1,7 @@
 /**
  * Approval requests: list and summary, and the refusals that need no request.
  * Sources: BRD 3.5.12.1 to 3.5.12.7; flow 2.8.23. Decisions on a real request: decisions.spec.ts.
- * Runs as: SuperAdmin.
+ * Runs as: SuperAdmin (oversight, and input checks where the role does not matter); the summary also as the Sales Head.
  */
 import { test, expect, random, requirement, type ApiClient } from '../../fixtures';
 
@@ -101,6 +101,24 @@ test.describe('GET /api/v1/approvals/summary', { tag: '@approvals' }, () => {
     expect(data.fromManagers + data.fromExecutives).toBeLessThanOrEqual(data.waiting);
     expect(data.hotLeads).toBeLessThanOrEqual(data.waiting);
     expect(data.evaluatedAt).toBeTruthy();
+  });
+
+  test.describe('as the Sales Head', () => {
+    test.use({ role: 'sales-head' });
+    test('APPROVALS-API-057 the Sales Head sees the same figures as the Super Admin', { tag: ['@positive', '@regression'], annotation: requirement('BRD 3.5.12.7') }, async ({ api, as }) => {
+      const figures = async (client: ApiClient) => {
+        const res = await client.get(SUMMARY);
+        await expect(res).toHaveStatus(200);
+        const { waiting, fromManagers, fromExecutives, hotLeads } = (await res.json()).data;
+        return { waiting, fromManagers, fromExecutives, hotLeads };
+      };
+      const admin = as('super-admin');
+      // Other tests submit at the same time: read both back to back until no submission falls in between.
+      await expect
+        .poll(async () => { const [head, sa] = [await figures(api), await figures(admin)]; return JSON.stringify(head) === JSON.stringify(sa); }, { message: 'same figures for both', timeout: 30_000 })
+        .toBe(true);
+    });
+
   });
 
   test('APPROVALS-API-011 without a token the summary is refused (401 / 1020)', { tag: ['@negative', '@regression', '@security'], annotation: requirement('BRD 3.5.12.7') }, async ({ api }) => {

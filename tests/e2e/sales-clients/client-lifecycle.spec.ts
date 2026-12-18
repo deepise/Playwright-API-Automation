@@ -1,9 +1,11 @@
 /**
  * A bank's life as a client, and what an executive sees of a client that is not theirs.
  * Sources: BRD 2.8.25, 3.5.11.27 to 3.5.11.35.
- * Runs as: SuperAdmin and Sales Executive. Creates the executive who owns the client. Needs saved organisation details.
+ * Runs as: SuperAdmin and Sales Executive. The assignee works the target and sends the payment details; the Super Admin
+ * confirms it, archives and restores. Creates the executive who owns the client. Needs saved organisation details.
  */
 import { test, expect, random, requirement, type ApiClient } from '../../fixtures';
+import { userIdOf } from '../../../config/apps/banking/routing';
 import { deactivateUser, newSalesUser } from '../../../config/apps/banking/test-users';
 
 const CLIENTS = '/api/v1/sales/clients';
@@ -85,12 +87,19 @@ const PAYMENT_SEND = '/api/v1/sales/targets/{targetId}/payment-details/send';
 const PAYMENT_CONFIRM = '/api/v1/sales/targets/{targetId}/payment/confirm';
 const CLIENT_DEACTIVATE = '/api/v1/sales/clients/{tenantId}/deactivate';
 
-/** Takes a new bank through the sales flow until Confirm Payment makes it ACTIVE (BRD 2.8.24). Needs the organisation details. */
-async function newActiveBank(api: ApiClient, assigneeUserId?: string): Promise<Bank & { targetId: string }> {
+/**
+ * Takes a new bank through the sales flow until Confirm Payment makes it ACTIVE (BRD 2.8.24). Needs the organisation
+ * details. The Super Admin (`api`) assigns the target and confirms the payment (Super Admin only, BRD 3.5.11.24). The
+ * assignee works the target and sends the payment details (BRD 3.5.11.18, 3.5.11.23): pass their client; a user id
+ * (someone a test invited, who cannot sign in) or nothing leaves that to the Super Admin, who may act on any target.
+ */
+async function newActiveBank(api: ApiClient, assignee?: ApiClient | string): Promise<Bank & { targetId: string }> {
+  const worker = typeof assignee === 'object' ? assignee : api;
+  const assigneeUserId = typeof assignee === 'object' ? await userIdOf(assignee) : assignee;
   const bank = await newProspect(api);
   const targetId = await newTarget(api, bank.prospectId, assigneeUserId);
-  await moveStage(api, targetId, 'SUBSCRIPTION_REQUESTED');
-  const sent = await api.post(PAYMENT_SEND, { pathParams: { targetId }, data: { recipient: 'PRIMARY' }, headers: { 'Idempotency-Key': random.uuid() } });
+  await moveStage(worker, targetId, 'SUBSCRIPTION_REQUESTED');
+  const sent = await worker.post(PAYMENT_SEND, { pathParams: { targetId }, data: { recipient: 'PRIMARY' }, headers: { 'Idempotency-Key': random.uuid() } });
   await expect(sent).toHaveStatus(200);
   const paid = await api.post(PAYMENT_CONFIRM, { pathParams: { targetId }, headers: { 'If-Match': await targetEtag(api, targetId) } });
   await expect(paid).toHaveStatus(200);
@@ -111,8 +120,8 @@ async function details(api: ApiClient, tenantId: string) {
 }
 
 test.describe('Client lifecycle', { tag: '@sales-clients' }, () => {
-  test('SALES-CLIENTS-E2E-001 a client gets an HR Admin invitation, is archived and comes back with it', { tag: ['@e2e', '@smoke', '@regression', '@destructive'], annotation: requirement('BRD 2.8.25', 'BRD 3.5.11.31', 'BRD 3.5.11.34', 'BRD 3.5.11.35') }, async ({ api }) => {
-    const { tenantId, tenantCode } = await newActiveBank(api);
+  test('SALES-CLIENTS-E2E-001 a client gets an HR Admin invitation, is archived and comes back with it', { tag: ['@e2e', '@smoke', '@regression', '@destructive'], annotation: requirement('BRD 2.8.25', 'BRD 3.5.11.31', 'BRD 3.5.11.34', 'BRD 3.5.11.35') }, async ({ api, as }) => {
+    const { tenantId, tenantCode } = await newActiveBank(api, as('sales-executive'));
     const invited = await api.post(INVITE, { pathParams: { tenantId }, data: person(), headers: key() });
     await expect(invited).toHaveStatus(201);
     const { invitationId } = (await invited.json()).data;

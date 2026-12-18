@@ -1,9 +1,11 @@
 /**
  * Sales Pipeline journeys across endpoints.
  * Sources: BRD 2.8.23, 2.8.24, 3.5.11.1, 3.5.11.2, 3.5.11.11.
- * Runs as: SuperAdmin, Sales Manager and Sales Executive (each test says which). Everything created is archived or withdrawn.
+ * Runs as: SuperAdmin, Sales Manager and Sales Executive (each test says which); a target is worked by its assignee,
+ * the Sales Executive (BRD 3.5.11.18). Everything created is archived or withdrawn.
  */
 import { test, expect, random, requirement, type ApiClient } from '../../fixtures';
+import { userIdOf } from '../../../config/apps/banking/routing';
 
 const ASSIGN = '/api/v1/sales/prospects/{prospectId}/assign-owner';
 const OWNERS = '/api/v1/sales/prospects/eligible-owners';
@@ -109,7 +111,8 @@ test.describe('Sales pipeline as a Super Admin', { tag: '@sales-prospects' }, ()
     await archiveProspect(api, prospectId);
   });
 
-  test('SALES-PROSPECTS-E2E-002 an open target locks the prospect; losing it returns the prospect to the backlog', { tag: ['@e2e', '@regression', '@destructive'], annotation: requirement('BRD 2.8.23', 'BRD 2.8.24', 'BRD 3.5.11.11') }, async ({ api }) => {
+  test('SALES-PROSPECTS-E2E-002 an open target locks the prospect; its assignee losing it returns the prospect to the backlog', { tag: ['@e2e', '@regression', '@destructive'], annotation: requirement('BRD 2.8.23', 'BRD 2.8.24', 'BRD 3.5.11.11', 'BRD 3.5.11.18') }, async ({ api, as }) => {
+    const executive = as('sales-executive');
     const { prospectId, tenantCode } = await newProspect(api);
     const inBacklog = async () => {
       const res = await api.get(PROSPECTS, { params: { search: tenantCode, backlog: 'true', archiveStatus: 'ACTIVE' } });
@@ -118,7 +121,7 @@ test.describe('Sales pipeline as a Super Admin', { tag: '@sales-prospects' }, ()
     };
     expect(await inBacklog()).toBe(true);
 
-    const targetId = await newTarget(api, prospectId);
+    const targetId = await newTarget(api, prospectId, await userIdOf(executive));
     expect(await inBacklog()).toBe(false);
     const locked = await current(api, prospectId);
     expect(locked.data.target.targetId).toBe(targetId);
@@ -132,7 +135,8 @@ test.describe('Sales pipeline as a Super Admin', { tag: '@sales-prospects' }, ()
     await expect(drop).toHaveAppCode('4103');
     await expect(drop).toNotLeak();
 
-    await moveStage(api, targetId, 'LOST', 'QA lost');
+    // The assignee works the target (BRD 3.5.11.18).
+    await moveStage(executive, targetId, 'LOST', 'QA lost');
     expect(await inBacklog()).toBe(true);
     expect((await current(api, prospectId)).data).toMatchObject({ salesStage: 'LOST', prospectStatus: 'LOST', target: null });
     await archiveProspect(api, prospectId);

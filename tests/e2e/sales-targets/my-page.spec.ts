@@ -1,10 +1,13 @@
 /**
  * My Page journeys: from assignment to a paid bank, and the detours on the way.
  * Sources: BRD 2.8.24, 2.8.25, 3.5.11.13 to 3.5.11.24.
- * Runs as: SuperAdmin. Creates the second Sales user it needs. Needs saved organisation details.
+ * Runs as the BRD's actors: the SuperAdmin assigns, confirms payment (Super Admin only, BRD 3.5.11.24) and reassigns;
+ * the Sales Executive, as the assignee, works their own target: stages, hold, reopen and sending the payment details
+ * (BRD 3.5.11.18, 3.5.11.19, 3.5.11.23). Creates the second Sales user it needs. Needs saved organisation details.
  */
 import { test, expect, random, requirement, type ApiClient } from '../../fixtures';
 import { deactivateUser, newSalesUser } from '../../../config/apps/banking/test-users';
+import { userIdOf } from '../../../config/apps/banking/routing';
 
 const SUMMARY = '/api/v1/sales/targets/summary';
 const REOPEN = '/api/v1/sales/targets/{targetId}/reopen';
@@ -109,20 +112,21 @@ async function details(api: ApiClient, targetId: string) {
 }
 
 test.describe('My Page flows', { tag: '@sales-targets' }, () => {
-  test('SALES-TARGETS-E2E-001 a prospect is worked through the stages, pays and becomes a client', { tag: ['@e2e', '@smoke', '@regression', '@destructive'], annotation: requirement('BRD 2.8.24', 'BRD 2.8.25') }, async ({ api }) => {
+  test('SALES-TARGETS-E2E-001 the assignee works a prospect through the stages and sends the payment details; the Super Admin confirms it and it becomes a client', { tag: ['@e2e', '@smoke', '@regression', '@destructive'], annotation: requirement('BRD 2.8.24', 'BRD 2.8.25', 'BRD 3.5.11.23', 'BRD 3.5.11.24') }, async ({ api, as }) => {
+    const executive = as('sales-executive');
     const bank = await newProspect(api);
     const notYet = await api.get(CLIENT, { pathParams: { tenantId: bank.tenantId } });
     await expect(notYet).toHaveStatus(404);
     await expect(notYet).toHaveAppCode('4125');
     await expect(notYet).toNotLeak();
 
-    const targetId = await newTarget(api, bank.prospectId);
+    const targetId = await newTarget(api, bank.prospectId, await userIdOf(executive));
     for (const stage of ['CONTACTED', 'DEMO_REQUESTED', 'PROPOSAL_SENT', 'UNDER_NEGOTIATION', 'SUBSCRIPTION_REQUESTED']) {
-      expect((await moveStage(api, targetId, stage)).stage.code).toBe(stage);
+      expect((await moveStage(executive, targetId, stage)).stage.code).toBe(stage);
     }
-    const sent = await api.post(PAYMENT_SEND, { pathParams: { targetId }, data: { recipient: 'PRIMARY' }, headers: { 'Idempotency-Key': random.uuid() } });
+    const sent = await executive.post(PAYMENT_SEND, { pathParams: { targetId }, data: { recipient: 'PRIMARY' }, headers: { 'Idempotency-Key': random.uuid() } });
     await expect(sent).toHaveStatus(200);
-    expect((await details(api, targetId)).displayStatus).toBe('AWAITING_PAYMENT');
+    expect((await details(executive, targetId)).displayStatus).toBe('AWAITING_PAYMENT');
     const paid = await api.post(PAYMENT_CONFIRM, { pathParams: { targetId }, headers: { 'If-Match': await targetEtag(api, targetId) } });
     await expect(paid).toHaveStatus(200);
 
@@ -135,19 +139,20 @@ test.describe('My Page flows', { tag: '@sales-targets' }, () => {
     await archiveClient(api, bank.tenantId);
   });
 
-  test('SALES-TARGETS-E2E-002 a target is put on hold, resumed, lost and reopened for the same person', { tag: ['@e2e', '@regression', '@destructive'], annotation: requirement('BRD 2.8.24') }, async ({ api }) => {
+  test('SALES-TARGETS-E2E-002 the assignee puts a target on hold, resumes it, loses it and reopens it for themself', { tag: ['@e2e', '@regression', '@destructive'], annotation: requirement('BRD 2.8.24', 'BRD 3.5.11.18', 'BRD 3.5.11.19') }, async ({ api, as }) => {
+    const executive = as('sales-executive');
+    const me = await userIdOf(executive);
     const bank = await newProspect(api);
-    const targetId = await newTarget(api, bank.prospectId);
-    const { assignee } = await details(api, targetId);
-    await moveStage(api, targetId, 'CONTACTED');
-    await moveStage(api, targetId, 'ON_HOLD', 'QA hold');
-    expect((await moveStage(api, targetId, 'DEMO_REQUESTED')).targetStatus, 'resumed at a later stage').toBe('OPEN');
-    await moveStage(api, targetId, 'LOST', 'QA lost');
+    const targetId = await newTarget(api, bank.prospectId, me);
+    await moveStage(executive, targetId, 'CONTACTED');
+    await moveStage(executive, targetId, 'ON_HOLD', 'QA hold');
+    expect((await moveStage(executive, targetId, 'DEMO_REQUESTED')).targetStatus, 'resumed at a later stage').toBe('OPEN');
+    await moveStage(executive, targetId, 'LOST', 'QA lost');
 
-    const back = await api.post(REOPEN, { pathParams: { targetId }, data: { reason: 'QA back' }, headers: { 'If-Match': await targetEtag(api, targetId) } });
+    const back = await executive.post(REOPEN, { pathParams: { targetId }, data: { reason: 'QA back' }, headers: { 'If-Match': await targetEtag(executive, targetId) } });
     await expect(back).toHaveStatus(200);
-    const after = await details(api, targetId);
-    expect(after).toMatchObject({ targetStatus: 'OPEN', stage: { code: 'NEW' }, assignee: { userId: assignee.userId } });
+    const after = await details(executive, targetId);
+    expect(after).toMatchObject({ targetStatus: 'OPEN', stage: { code: 'NEW' }, assignee: { userId: me } });
     expect(after.events.map((e: { eventType: string }) => e.eventType)).toEqual(expect.arrayContaining(['STAGE_CHANGED', 'CLOSED', 'REOPENED']));
     await moveStage(api, targetId, 'LOST', 'QA clean-up');
     await archiveProspect(api, bank.prospectId);

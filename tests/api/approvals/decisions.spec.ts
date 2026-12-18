@@ -1,13 +1,17 @@
 /**
  * Deciding real prospect review requests: details, approve, reject, reassign and bulk approve.
- * Sources: BRD 3.5.12.2 to 3.5.12.6; flow 2.8.23.
- * Runs as: Sales Executive (submits) and SuperAdmin (decides). The executive needs a Sales Head in the reporting line.
+ * Sources: BRD 3.5.12.2 to 3.5.12.6, 3.5.12.0 D6; flow 2.8.23.
+ * Runs as the BRD's actors: the Sales Executive submits; the Sales Head, the nearest one in the executive's reporting
+ * line, is the routed reviewer and decides; a Sales Manager the request is not routed to is refused; the SuperAdmin
+ * oversees, reassigns the reviewer (Super Admin only) and may override (decide a request routed to someone else).
+ * Needs: the Sales Head test user is the nearest Sales Head above the Sales Executive test user.
  *
  * Only a submission of another role creates a request, so the tests are serial steps that share one set: after a
  * failure the remaining ones are skipped. Approved prospects end archived, the pending one withdrawn; a rejected
  * one stays rejected (there is no other way out).
  */
 import { test, expect, random, requirement, type ApiClient } from '../../fixtures';
+import { prospectReviewer, userIdOf } from '../../../config/apps/banking/routing';
 
 const APPROVALS = '/api/v1/approvals';
 const APPROVAL = '/api/v1/approvals/{approvalRequestId}';
@@ -105,6 +109,7 @@ test.describe('Decisions on submitted prospects', { tag: '@approvals' }, () => {
   let toReject: Submission;
   let toBulk: Submission[];
   let cancelled: Submission;
+  let toOverride: Submission;
 
   test.describe('GET /api/v1/approvals', () => {
     test.describe('as the Sales Executive', () => {
@@ -115,6 +120,7 @@ test.describe('Decisions on submitted prospects', { tag: '@approvals' }, () => {
         toReject = await submit(api);
         toBulk = [await submit(api), await submit(api)];
         cancelled = await submit(api);
+        toOverride = await submit(api);
         const off = await api.post(WITHDRAW, { pathParams: { prospectId: cancelled.prospectId }, data: {}, headers: { 'If-Match': (await prospect(api, cancelled.prospectId)).etag, 'Idempotency-Key': random.uuid() } });
         await expect(off).toHaveStatus(200);
         const res = await api.get(APPROVALS, { params: { context: 'SUBMITTED', search: pending.name } });
@@ -136,9 +142,26 @@ test.describe('Decisions on submitted prospects', { tag: '@approvals' }, () => {
       expect(JSON.stringify(items[0])).not.toMatch(/mobileNumber|example\.test|"notes?"/);
     });
 
+    test.describe('as the Sales Head', () => {
+      test.use({ role: 'sales-head' });
+      test('APPROVALS-API-054 the request is routed to the nearest Sales Head in the maker\'s line, who finds it to review', { tag: ['@positive', '@smoke', '@regression'], annotation: requirement('BRD 3.5.12.1', 'BRD 3.5.11.1', 'BRD 3.5.12.0') }, async ({ api, as }) => {
+        const me = await userIdOf(api);
+        const admin = as('super-admin');
+        const maker = (await request(admin, pending.approvalRequestId)).submittedBy.userId;
+        expect(await prospectReviewer(admin, maker), 'the nearest Sales Head above the maker is the Sales Head test user').toBe(me);
+        const res = await api.get(APPROVALS, { params: { context: 'REVIEW', search: pending.name } });
+        await expect(res).toHaveStatus(200);
+        const { items } = (await res.json()).data;
+        expect(items).toHaveLength(1);
+        expect(items[0]).toMatchObject({ approvalRequestId: pending.approvalRequestId, status: 'PENDING', approver: { userId: me } });
+      });
+
+    });
+
   });
 
   test.describe('GET /api/v1/approvals/{approvalRequestId}', () => {
+    test.use({ role: 'sales-head' });
     test('APPROVALS-API-036 the request shows the submitted bank, its contact and the first routing', { tag: ['@positive', '@smoke', '@regression'], annotation: requirement('BRD 3.5.12.2') }, async ({ api }) => {
       const res = await api.get(APPROVAL, { pathParams: { approvalRequestId: pending.approvalRequestId } });
       await expect(res).toHaveStatus(200);
@@ -153,6 +176,7 @@ test.describe('Decisions on submitted prospects', { tag: '@approvals' }, () => {
   });
 
   test.describe('POST /api/v1/approvals/{approvalRequestId}/approve', () => {
+    test.use({ role: 'sales-head' });
     const approve = (api: ApiClient, s: Submission, h: Record<string, string>, data: unknown = {}) => api.post(APPROVE, { pathParams: { approvalRequestId: s.approvalRequestId }, data, headers: h });
 
     test('APPROVALS-API-037 a stale version is refused (412 / 5011)', { tag: ['@negative', '@regression'], annotation: requirement('BRD 3.5.12.3') }, async ({ api }) => {
@@ -217,9 +241,42 @@ test.describe('Decisions on submitted prospects', { tag: '@approvals' }, () => {
       await expect(res).toNotLeak();
     });
 
+    test.describe('as a Sales Manager', () => {
+      test.use({ role: 'sales-manager' });
+      test('APPROVALS-API-055 a Sales Manager the request is not routed to can neither approve nor reject it (404 / 5001)', { tag: ['@negative', '@regression', '@security'], annotation: requirement('BRD 3.5.12.3', 'BRD 3.5.12.4', 'BRD 3.5.12.0') }, async ({ api, as }) => {
+        const { approvalVersion, approver } = await request(as('super-admin'), pending.approvalRequestId);
+        expect(approver.userId, 'a prospect review is routed to a Sales Head, never to a Manager').not.toBe(await userIdOf(api));
+        const approved = await approve(api, pending, headers(approvalVersion));
+        await expect(approved).toHaveStatus(404);
+        await expect(approved).toHaveAppCode('5001');
+        await expect(approved).toNotLeak();
+        const rejected = await api.post(REJECT, { pathParams: { approvalRequestId: pending.approvalRequestId }, data: { reasonCode: 'INVALID_DETAILS', reviewNote: 'QA rejected' }, headers: headers(approvalVersion) });
+        await expect(rejected).toHaveStatus(404);
+        await expect(rejected).toHaveAppCode('5001');
+        await expect(rejected).toNotLeak();
+      });
+
+    });
+
+    test.describe('as the SuperAdmin', () => {
+      test.use({ role: 'super-admin' });
+      test('APPROVALS-API-056 the Super Admin may approve a request routed to the Sales Head', { tag: ['@positive', '@regression', '@destructive'], annotation: requirement('BRD 3.5.12.3') }, async ({ api }) => {
+        const me = await userIdOf(api);
+        const { approvalVersion, approver } = await request(api, toOverride.approvalRequestId);
+        expect(approver.userId, 'routed to the Sales Head, not to the Super Admin').not.toBe(me);
+        const res = await approve(api, toOverride, headers(approvalVersion));
+        await expect(res).toHaveStatus(200);
+        expect((await res.json()).data).toMatchObject({ status: 'APPROVED', admissionState: 'ACCEPTED', prospectId: toOverride.prospectId });
+        expect((await request(api, toOverride.approvalRequestId)).decisions[0]).toMatchObject({ decision: 'APPROVED', actorUserId: me });
+        await archiveProspect(api, toOverride.prospectId);
+      });
+
+    });
+
   });
 
   test.describe('POST /api/v1/approvals/{approvalRequestId}/reject', () => {
+    test.use({ role: 'sales-head' });
     const reject = (api: ApiClient, s: Submission, h: Record<string, string>) => api.post(REJECT, { pathParams: { approvalRequestId: s.approvalRequestId }, data: { reasonCode: 'INVALID_DETAILS', reviewNote: 'QA rejected' }, headers: h });
 
     test('APPROVALS-API-043 a stale version is refused (412 / 5011)', { tag: ['@negative', '@regression'], annotation: requirement('BRD 3.5.12.4') }, async ({ api }) => {
@@ -254,7 +311,9 @@ test.describe('Decisions on submitted prospects', { tag: '@approvals' }, () => {
 
   });
 
+  // Reassigning the reviewer is for the actual Super Admin only (BRD 3.5.12.5).
   test.describe('POST /api/v1/approvals/{approvalRequestId}/reassign', () => {
+    test.use({ role: 'super-admin' });
     const reassign = (api: ApiClient, s: Submission, h: Record<string, string>) => api.post(REASSIGN, { pathParams: { approvalRequestId: s.approvalRequestId }, data: { reasonCode: 'HIERARCHY_CHANGED' }, headers: h });
 
     test('APPROVALS-API-047 while the same reviewer is still right nothing changes', { tag: ['@positive', '@regression', '@destructive'], annotation: requirement('BRD 3.5.12.5') }, async ({ api }) => {
@@ -289,7 +348,8 @@ test.describe('Decisions on submitted prospects', { tag: '@approvals' }, () => {
   });
 
   test.describe('POST /api/v1/approvals/bulk-approve', () => {
-    test('APPROVALS-API-051 each item is decided alone: two are approved, a decided and a stale one are skipped; a replay repeats it', { tag: ['@positive', '@smoke', '@regression', '@destructive'], annotation: requirement('BRD 3.5.12.6', 'BRD 2.8.23') }, async ({ api }) => {
+    test.use({ role: 'sales-head' });
+    test('APPROVALS-API-051 each item is decided alone: two are approved, a decided and a stale one are skipped; a replay repeats it', { tag: ['@positive', '@smoke', '@regression', '@destructive'], annotation: requirement('BRD 3.5.12.6', 'BRD 2.8.23') }, async ({ api, as }) => {
       const item = async (s: Submission) => ({ approvalRequestId: s.approvalRequestId, approvalVersion: (await request(api, s.approvalRequestId)).approvalVersion });
       const good = [await item(toBulk[0]!), await item(toBulk[1]!)];
       const data = { items: [...good, await item(toApprove), { approvalRequestId: pending.approvalRequestId, approvalVersion: STALE }], reviewNote: 'QA bulk' };
@@ -307,7 +367,7 @@ test.describe('Decisions on submitted prospects', { tag: '@approvals' }, () => {
       const replay = await api.post(BULK, { data, headers: key });
       await expect(replay).toHaveStatus(200);
       for (const a of (await replay.json()).data.approved) expect(a.replayed).toBe(true);
-      for (const s of [toApprove, ...toBulk]) await archiveProspect(api, s.prospectId);
+      for (const s of [toApprove, ...toBulk]) await archiveProspect(as('super-admin'), s.prospectId);
     });
 
   });

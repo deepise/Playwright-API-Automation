@@ -1,10 +1,13 @@
 /**
  * A target's way into the performance figures of its assignee.
- * Sources: BRD 2.8.26, 3.5.11.36, 3.5.11.38. Runs as: SuperAdmin. Needs an eligible Sales user.
+ * Sources: BRD 2.8.26, 3.5.11.36, 3.5.11.38, 3.5.11.18.
+ * Runs as: SuperAdmin (assigns the target), the Sales Executive it is assigned to (works it, BRD 3.5.11.18) and the
+ * Sales Head (reads the figures of one person, a team filter only a Super Admin or Head has, BRD 3.5.11.36).
  *
  * Other tests may assign targets to the same person at the same time, so the figures are compared as "at least".
  */
 import { test, expect, random, requirement, type ApiClient } from '../../fixtures';
+import { userIdOf } from '../../../config/apps/banking/routing';
 
 const SUMMARY = '/api/v1/sales/performance/summary';
 const META = '/api/v1/tenants/prospect-metadata';
@@ -80,13 +83,12 @@ async function moveStage(api: ApiClient, targetId: string, toStage: string, reas
 }
 
 test.describe('Performance figures', { tag: '@sales-performance' }, () => {
-  test('SALES-PERFORMANCE-E2E-001 a target at Subscription Requested counts as assigned and achieved for its assignee', { tag: ['@e2e', '@regression', '@destructive'], annotation: requirement('BRD 2.8.26', 'BRD 3.5.11.36') }, async ({ api }) => {
-    const people = await api.get(ASSIGNEES, { params: { limit: 1 } });
-    await expect(people).toHaveStatus(200);
-    const userId = (await people.json()).data.items[0]?.userId;
-    expect(userId, 'needs an eligible Sales user').toBeTruthy();
+  test('SALES-PERFORMANCE-E2E-001 a target at Subscription Requested counts as assigned and achieved for its assignee', { tag: ['@e2e', '@regression', '@destructive'], annotation: requirement('BRD 2.8.26', 'BRD 3.5.11.36') }, async ({ api, as }) => {
+    const executive = as('sales-executive');
+    const head = as('sales-head');
+    const userId = await userIdOf(executive);
     const kpis = async () => {
-      const res = await api.get(SUMMARY, { params: { team: `USER:${userId}` } });
+      const res = await head.get(SUMMARY, { params: { team: `USER:${userId}` } });
       await expect(res).toHaveStatus(200);
       return (await res.json()).data.kpis;
     };
@@ -101,11 +103,11 @@ test.describe('Performance figures', { tag: '@sales-performance' }, () => {
     });
     await expect(assigned).toHaveStatus(201);
     const { targetId } = (await assigned.json()).data.items[0];
-    await moveStage(api, targetId, 'SUBSCRIPTION_REQUESTED');
+    await moveStage(executive, targetId, 'SUBSCRIPTION_REQUESTED');
     const after = await kpis();
     expect(after.assigned).toBeGreaterThanOrEqual(before.assigned + 1);
     expect(after.achieved).toBeGreaterThanOrEqual(before.achieved + 1);
-    await moveStage(api, targetId, 'LOST', 'QA clean-up');
+    await moveStage(executive, targetId, 'LOST', 'QA clean-up');
     await archiveProspect(api, bank.prospectId);
   });
 });

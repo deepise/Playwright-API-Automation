@@ -1,12 +1,19 @@
 /**
  * My Page targets: list, summary, options, details, assign, stage changes and reopen.
- * Sources: BRD 3.5.11.12 to 3.5.11.19; flow 2.8.24.
- * Runs as: SuperAdmin. Needs at least one eligible Sales user to assign targets to.
+ * Sources: BRD 3.5.11.12 to 3.5.11.19, 2.8.7; flow 2.8.24.
+ * Runs as the BRD's actors:
+ *   - the SuperAdmin assigns (it may assign to anyone) and runs the input checks, where the role does not matter;
+ *   - the Sales Executive, as the assignee, works their own target: stage changes and reopen (BRD 3.5.11.18/19);
+ *   - the Sales Manager and the Sales Head assign within their own downline (last describe). That downline is built
+ *     there: the SuperAdmin invites an Executive under the Sales Manager and a Manager under the Sales Head (BRD 2.8.7).
+ * The hooks set up and clean up as the SuperAdmin.
  *
  * A target cannot be deleted: every one is moved to Lost and its QA prospect archived.
  * The write budget is 20 requests per user, route and minute, so the tests of this file run one after the other.
  */
 import { test, expect, random, requirement, type ApiClient } from '../../fixtures';
+import { deactivateUser, newSalesUser } from '../../../config/apps/banking/test-users';
+import { prospectReviewer, roleOf, userIdOf } from '../../../config/apps/banking/routing';
 
 const SUMMARY = '/api/v1/sales/targets/summary';
 const REOPEN = '/api/v1/sales/targets/{targetId}/reopen';
@@ -93,18 +100,19 @@ async function prospect(api: ApiClient): Promise<Bank> {
   banks.push(bank);
   return bank;
 }
-/** A complete Assign Target body in the current quarter. */
-async function targetBody(api: ApiClient, prospectIds: string[]) {
+/** A complete Assign Target body in the current quarter, for the person named or the caller's first option. */
+async function targetBody(api: ApiClient, prospectIds: string[], assigneeUserId?: string) {
   const people = await api.get(ASSIGNEES);
   await expect(people).toHaveStatus(200);
   const periods = await api.get(PERIODS, { params: { type: 'QUARTERLY' } });
   await expect(periods).toHaveStatus(200);
-  return { name: `QA Target ${random.string(6)}`, periodType: 'QUARTERLY', periodLabel: (await periods.json()).data.periods[0].periodLabel, priority: 'MEDIUM', assigneeUserId: (await people.json()).data.items[0].userId, prospectIds };
+  return { name: `QA Target ${random.string(6)}`, periodType: 'QUARTERLY', periodLabel: (await periods.json()).data.periods[0].periodLabel, priority: 'MEDIUM', assigneeUserId: assigneeUserId ?? (await people.json()).data.items[0].userId, prospectIds };
 }
 const assign = (api: ApiClient, data: unknown, key = random.uuid()) => api.post(TARGETS, { data, headers: { 'Idempotency-Key': key } });
-async function openTarget(api: ApiClient) {
+/** A new QA prospect with an open target at New, assigned by `api` to the person named (or its first option). */
+async function openTarget(api: ApiClient, assigneeUserId?: string) {
   const bank = await prospect(api);
-  const body = await targetBody(api, [bank.prospectId]);
+  const body = await targetBody(api, [bank.prospectId], assigneeUserId);
   const res = await assign(api, body);
   await expect(res).toHaveStatus(201);
   const targetId = (await res.json()).data.items[0].targetId as string;
@@ -125,20 +133,23 @@ let lost: Awaited<ReturnType<typeof openTarget>>;
 let free: Bank;
 let archived: Bank;
 
-test.beforeAll(async ({ api }) => {
-  open = await openTarget(api);
-  lost = await openTarget(api);
-  await moveStage(api, lost.targetId, 'LOST', 'QA lost');
-  free = await prospect(api);
-  archived = await prospect(api);
-  await archiveProspect(api, archived.prospectId);
+// `as('super-admin')`: a hook runs as the role of the test it serves, which may be another role here.
+test.beforeAll(async ({ as }) => {
+  const admin = as('super-admin');
+  open = await openTarget(admin);
+  lost = await openTarget(admin);
+  await moveStage(admin, lost.targetId, 'LOST', 'QA lost');
+  free = await prospect(admin);
+  archived = await prospect(admin);
+  await archiveProspect(admin, archived.prospectId);
 });
 
-test.afterAll(async ({ api }) => {
+test.afterAll(async ({ as }) => {
+  const admin = as('super-admin');
   for (const targetId of targets.splice(0)) {
-    if ((await details(api, targetId)).targetStatus === 'OPEN') await moveStage(api, targetId, 'LOST', 'QA clean-up');
+    if ((await details(admin, targetId)).targetStatus === 'OPEN') await moveStage(admin, targetId, 'LOST', 'QA clean-up');
   }
-  for (const bank of banks.splice(0)) await archiveProspect(api, bank.prospectId);
+  for (const bank of banks.splice(0)) await archiveProspect(admin, bank.prospectId);
 });
 
 test.describe('GET /api/v1/sales/targets', { tag: '@sales-targets' }, () => {
@@ -553,36 +564,41 @@ test.describe('GET /api/v1/sales/targets/{targetId}', { tag: '@sales-targets' },
 });
 
 test.describe('POST /api/v1/sales/targets/{targetId}/stage', { tag: '@sales-targets' }, () => {
-  test('SALES-TARGETS-API-045 the stage moves forward and may skip steps, with a new version each time', { tag: ['@positive', '@smoke', '@regression', '@destructive'], annotation: requirement('BRD 3.5.11.18', 'BRD 2.8.24') }, async ({ api }) => {
-    const { targetId } = await openTarget(api);
-    const etag = await targetEtag(api, targetId);
-    const res = await change(api, targetId, etag, { toStage: 'PROPOSAL_SENT' });
-    await expect(res).toHaveStatus(200);
-    expect((await res.json()).data).toMatchObject({ targetId, targetStatus: 'OPEN', stage: { code: 'PROPOSAL_SENT' } });
-    expect(res.headers()['etag']).not.toBe(etag);
-    expect((await moveStage(api, targetId, 'UNDER_NEGOTIATION')).stage.code).toBe('UNDER_NEGOTIATION');
-    const { events } = await details(api, targetId);
-    expect(events.map((e: { fromStage: string; toStage: string }) => `${e.fromStage}>${e.toStage}`)).toEqual(expect.arrayContaining(['NEW>PROPOSAL_SENT', 'PROPOSAL_SENT>UNDER_NEGOTIATION']));
-  });
+  // The assignee works their own target (BRD 3.5.11.18: a Head, Manager or Executive only their own).
+  test.describe('as the assignee, a Sales Executive', () => {
+    test.use({ role: 'sales-executive' });
+    test('SALES-TARGETS-API-045 the stage moves forward and may skip steps, with a new version each time', { tag: ['@positive', '@smoke', '@regression', '@destructive'], annotation: requirement('BRD 3.5.11.18', 'BRD 2.8.24') }, async ({ api, as }) => {
+      const { targetId } = await openTarget(as('super-admin'), await userIdOf(api));
+      const etag = await targetEtag(api, targetId);
+      const res = await change(api, targetId, etag, { toStage: 'PROPOSAL_SENT' });
+      await expect(res).toHaveStatus(200);
+      expect((await res.json()).data).toMatchObject({ targetId, targetStatus: 'OPEN', stage: { code: 'PROPOSAL_SENT' } });
+      expect(res.headers()['etag']).not.toBe(etag);
+      expect((await moveStage(api, targetId, 'UNDER_NEGOTIATION')).stage.code).toBe('UNDER_NEGOTIATION');
+      const { events } = await details(api, targetId);
+      expect(events.map((e: { fromStage: string; toStage: string }) => `${e.fromStage}>${e.toStage}`)).toEqual(expect.arrayContaining(['NEW>PROPOSAL_SENT', 'PROPOSAL_SENT>UNDER_NEGOTIATION']));
+    });
 
-  test('SALES-TARGETS-API-046 Rejected closes the target and keeps the reason', { tag: ['@positive', '@regression', '@destructive'], annotation: requirement('BRD 3.5.11.18', 'BRD 2.8.24') }, async ({ api }) => {
-    const { targetId } = await openTarget(api);
-    expect(await moveStage(api, targetId, 'REJECTED', 'QA rejected')).toMatchObject({ targetStatus: 'CLOSED', displayStatus: 'CLOSED', stage: { code: 'REJECTED' } });
-    expect((await details(api, targetId)).events.map((e: { reason: string | null }) => e.reason)).toContain('QA rejected');
-  });
+    test('SALES-TARGETS-API-046 Rejected closes the target and keeps the reason', { tag: ['@positive', '@regression', '@destructive'], annotation: requirement('BRD 3.5.11.18', 'BRD 2.8.24') }, async ({ api, as }) => {
+      const { targetId } = await openTarget(as('super-admin'), await userIdOf(api));
+      expect(await moveStage(api, targetId, 'REJECTED', 'QA rejected')).toMatchObject({ targetStatus: 'CLOSED', displayStatus: 'CLOSED', stage: { code: 'REJECTED' } });
+      expect((await details(api, targetId)).events.map((e: { reason: string | null }) => e.reason)).toContain('QA rejected');
+    });
 
-  test('SALES-TARGETS-API-047 the stage cannot go back, stay the same or be set to a system stage (409 / 4114)', { tag: ['@negative', '@regression', '@destructive'], annotation: requirement('BRD 3.5.11.18') }, async ({ api }) => {
-    const { targetId } = await openTarget(api);
-    await moveStage(api, targetId, 'DEMO_REQUESTED');
-    const etag = await targetEtag(api, targetId);
-    for (const toStage of ['CONTACTED', 'DEMO_REQUESTED', 'NEW', 'LIVE']) {
-      await test.step(toStage, async () => {
-        const res = await change(api, targetId, etag, { toStage });
-        await expect(res).toHaveStatus(409);
-        await expect(res).toHaveAppCode('4114');
-        await expect(res).toNotLeak();
-      });
-    }
+    test('SALES-TARGETS-API-047 the stage cannot go back, stay the same or be set to a system stage (409 / 4114)', { tag: ['@negative', '@regression', '@destructive'], annotation: requirement('BRD 3.5.11.18') }, async ({ api, as }) => {
+      const { targetId } = await openTarget(as('super-admin'), await userIdOf(api));
+      await moveStage(api, targetId, 'DEMO_REQUESTED');
+      const etag = await targetEtag(api, targetId);
+      for (const toStage of ['CONTACTED', 'DEMO_REQUESTED', 'NEW', 'LIVE']) {
+        await test.step(toStage, async () => {
+          const res = await change(api, targetId, etag, { toStage });
+          await expect(res).toHaveStatus(409);
+          await expect(res).toHaveAppCode('4114');
+          await expect(res).toNotLeak();
+        });
+      }
+    });
+
   });
 
   test('SALES-TARGETS-API-048 a closed target cannot change stage (409 / 4115)', { tag: ['@negative', '@regression'], annotation: requirement('BRD 3.5.11.18') }, async ({ api }) => {
@@ -653,34 +669,41 @@ test.describe('POST /api/v1/sales/targets/{targetId}/stage', { tag: '@sales-targ
 });
 
 test.describe('POST /api/v1/sales/targets/{targetId}/reopen', { tag: '@sales-targets' }, () => {
-  test('SALES-TARGETS-API-055 a target on hold returns to the stage it was held at', { tag: ['@positive', '@smoke', '@regression', '@destructive'], annotation: requirement('BRD 3.5.11.19', 'BRD 2.8.24') }, async ({ api }) => {
-    const { targetId } = await openTarget(api);
-    await moveStage(api, targetId, 'PROPOSAL_SENT');
-    expect((await moveStage(api, targetId, 'ON_HOLD', 'QA hold')).displayStatus).toBe('ON_HOLD');
-    const res = await reopen(api, targetId, await targetEtag(api, targetId));
-    await expect(res).toHaveStatus(200);
-    expect((await res.json()).data).toMatchObject({ targetStatus: 'OPEN', stage: { code: 'PROPOSAL_SENT' } });
-    expect((await details(api, targetId)).events.map((e: { eventType: string }) => e.eventType)).toContain('REOPENED');
-  });
+  // The assignee reopens their own target (BRD 3.5.11.19: a Head, Manager or Executive only their own).
+  test.describe('as the assignee, a Sales Executive', () => {
+    test.use({ role: 'sales-executive' });
+    test('SALES-TARGETS-API-055 a target on hold returns to the stage it was held at', { tag: ['@positive', '@smoke', '@regression', '@destructive'], annotation: requirement('BRD 3.5.11.19', 'BRD 2.8.24') }, async ({ api, as }) => {
+      const { targetId } = await openTarget(as('super-admin'), await userIdOf(api));
+      await moveStage(api, targetId, 'PROPOSAL_SENT');
+      expect((await moveStage(api, targetId, 'ON_HOLD', 'QA hold')).displayStatus).toBe('ON_HOLD');
+      const res = await reopen(api, targetId, await targetEtag(api, targetId));
+      await expect(res).toHaveStatus(200);
+      expect((await res.json()).data).toMatchObject({ targetStatus: 'OPEN', stage: { code: 'PROPOSAL_SENT' } });
+      expect((await details(api, targetId)).events.map((e: { eventType: string }) => e.eventType)).toContain('REOPENED');
+    });
 
-  test('SALES-TARGETS-API-056 a Lost target opens again at New with the same assignee, priority and due date', { tag: ['@positive', '@regression', '@destructive'], annotation: requirement('BRD 3.5.11.19', 'BRD 2.8.24') }, async ({ api }) => {
-    const { targetId } = await openTarget(api);
-    const before = await moveStage(api, targetId, 'LOST', 'QA lost');
-    const res = await reopen(api, targetId, await targetEtag(api, targetId), { reason: 'QA reopened' });
-    await expect(res).toHaveStatus(200);
-    expect((await res.json()).data).toMatchObject({ targetStatus: 'OPEN', stage: { code: 'NEW' }, assignee: { userId: before.assignee.userId }, priority: before.priority, dueDate: before.dueDate });
-  });
+    test('SALES-TARGETS-API-056 a Lost target opens again at New with the same assignee, priority and due date', { tag: ['@positive', '@regression', '@destructive'], annotation: requirement('BRD 3.5.11.19', 'BRD 2.8.24') }, async ({ api, as }) => {
+      const me = await userIdOf(api);
+      const { targetId } = await openTarget(as('super-admin'), me);
+      const before = await moveStage(api, targetId, 'LOST', 'QA lost');
+      const res = await reopen(api, targetId, await targetEtag(api, targetId), { reason: 'QA reopened' });
+      await expect(res).toHaveStatus(200);
+      expect((await res.json()).data).toMatchObject({ targetStatus: 'OPEN', stage: { code: 'NEW' }, assignee: { userId: me }, priority: before.priority, dueDate: before.dueDate });
+    });
 
-  test('SALES-TARGETS-API-057 a Lost target that was replaced by a newer one stays closed (409 / 4115)', { tag: ['@negative', '@regression', '@destructive'], annotation: requirement('BRD 3.5.11.19') }, async ({ api }) => {
-    const old = await openTarget(api);
-    await moveStage(api, old.targetId, 'LOST', 'QA lost');
-    const next = await assign(api, old.body);
-    await expect(next).toHaveStatus(201);
-    targets.push((await next.json()).data.items[0].targetId);
-    const res = await reopen(api, old.targetId, await targetEtag(api, old.targetId));
-    await expect(res).toHaveStatus(409);
-    await expect(res).toHaveAppCode('4115');
-    await expect(res).toNotLeak();
+    test('SALES-TARGETS-API-057 a Lost target that was replaced by a newer one stays closed (409 / 4115)', { tag: ['@negative', '@regression', '@destructive'], annotation: requirement('BRD 3.5.11.19') }, async ({ api, as }) => {
+      const admin = as('super-admin');
+      const old = await openTarget(admin, await userIdOf(api));
+      await moveStage(api, old.targetId, 'LOST', 'QA lost');
+      const next = await assign(admin, old.body);
+      await expect(next).toHaveStatus(201);
+      targets.push((await next.json()).data.items[0].targetId);
+      const res = await reopen(api, old.targetId, await targetEtag(api, old.targetId));
+      await expect(res).toHaveStatus(409);
+      await expect(res).toHaveAppCode('4115');
+      await expect(res).toNotLeak();
+    });
+
   });
 
   test('SALES-TARGETS-API-058 an open target at New cannot be reopened (409 / 4114)', { tag: ['@negative', '@regression'], annotation: requirement('BRD 3.5.11.19') }, async ({ api }) => {
@@ -726,5 +749,187 @@ test.describe('POST /api/v1/sales/targets/{targetId}/reopen', { tag: '@sales-tar
     await expect(res).toHaveStatus(401);
     await expect(res).toHaveAppCode('1020');
     await expect(res).toNotLeak();
+  });
+});
+
+const APPROVAL = '/api/v1/approvals/{approvalRequestId}';
+const APPROVE = '/api/v1/approvals/{approvalRequestId}/approve';
+
+/**
+ * A prospect the Sales Executive created and still owns: they submit it and its routed reviewer approves it, so they
+ * become its owner (BRD 3.5.11.1, 3.5.12.3). Rule C22 is about exactly such prospects.
+ */
+async function executiveProspect(as: (role: string) => ApiClient, executive: string): Promise<Bank> {
+  const maker = as('sales-executive');
+  const res = await maker.post(PROSPECTS, { data: await prospectBody(maker), headers: { 'Idempotency-Key': random.uuid() } });
+  await expect(res).toHaveStatus(201);
+  const { prospectId, tenantId, tenantCode, approvalRequestId } = (await res.json()).data;
+  const reviewer = as(await roleOf(as, await prospectReviewer(as('super-admin'), executive)));
+  const request = await reviewer.get(APPROVAL, { pathParams: { approvalRequestId } });
+  await expect(request).toHaveStatus(200);
+  const approved = await reviewer.post(APPROVE, { pathParams: { approvalRequestId }, data: {}, headers: { 'X-Approval-Version': (await request.json()).data.approvalVersion, 'Idempotency-Key': random.uuid() } });
+  await expect(approved).toHaveStatus(200);
+  const bank = { prospectId, tenantId, tenantCode };
+  banks.push(bank);
+  return bank;
+}
+
+/**
+ * Assigning as a Sales Manager and a Sales Head (BRD 3.5.11.13, 3.5.11.14, amendments IB-40 and IB-41):
+ * a Manager names only an Executive in their downline, may not restart a Lost prospect (403 / 4133) and gives an
+ * Executive-created prospect only to its creator (409 / 4123); a Head names a Manager or Executive in their downline,
+ * may restart and is not bound by C22; neither names themself (422 / 4106), and neither reads or works a downline
+ * member's target (404 / 4113, BRD 3.5.11.17/18).
+ * The downline is built here (BRD 2.8.7): an Executive invited under the Sales Manager, a Manager under the Sales Head.
+ * Serial steps that share it: after a failure the remaining ones are skipped.
+ */
+test.describe('Assigning targets within a downline', { tag: '@sales-targets' }, () => {
+  test.describe.configure({ mode: 'serial' });
+  const invited: string[] = [];
+  let downlineExecutive = '';
+  let downlineManager = '';
+  let forManager: Bank;
+  let spare: Bank;
+  let closed: Bank;
+  let byExecutive: Bank;
+  let executive = '';
+  let managersTarget = '';
+  let headsTarget = '';
+
+  // The invited users are deactivated here (their open targets move to their manager, BRD 3.5.3.19); the file's
+  // afterAll then closes every target and archives every prospect, whoever holds it now.
+  test.afterAll(async ({ as }) => {
+    const admin = as('super-admin');
+    for (const userId of invited.splice(0)) await deactivateUser(admin, userId);
+  });
+
+  test('SALES-TARGETS-API-112 set-up, Super Admin: a downline for the Sales Manager and the Sales Head, and the prospects to assign', { tag: ['@positive', '@regression', '@destructive'], annotation: requirement('BRD 2.8.7', 'BRD 3.5.11.13') }, async ({ api, as, mail }) => {
+    executive = await userIdOf(as('sales-executive'));
+    downlineExecutive = (await newSalesUser(api, mail, { managerUserId: await userIdOf(as('sales-manager')) })).userId;
+    invited.push(downlineExecutive);
+    downlineManager = (await newSalesUser(api, mail, { roleCode: 'SALES_MANAGER', managerUserId: await userIdOf(as('sales-head')) })).userId;
+    invited.push(downlineManager);
+    forManager = await prospect(api);
+    spare = await prospect(api);
+    // A prospect back in the backlog after its assignee lost it (stage LOST, no open target).
+    const lostOne = await openTarget(api, executive);
+    await moveStage(as('sales-executive'), lostOne.targetId, 'LOST', 'QA lost');
+    closed = lostOne.bank;
+    byExecutive = await executiveProspect(as, executive);
+  });
+
+  test.describe('as the Sales Manager', () => {
+    test.use({ role: 'sales-manager' });
+    test('SALES-TARGETS-API-113 a Manager is offered the Executives of their downline only, never themself', { tag: ['@positive', '@regression'], annotation: requirement('BRD 3.5.11.14') }, async ({ api }) => {
+      const me = await userIdOf(api);
+      const res = await api.get(ASSIGNEES, { params: { limit: 100 } });
+      await expect(res).toHaveStatus(200);
+      const { items } = (await res.json()).data as { items: { userId: string; positionCode: string }[] };
+      expect(items.map((p) => p.userId)).toContain(downlineExecutive);
+      expect(items.map((p) => p.userId)).not.toContain(me);
+      for (const p of items) expect(p.positionCode).toBe('SALES_EXECUTIVE');
+    });
+
+    test('SALES-TARGETS-API-114 for an Executive-created prospect a Manager is offered its creator only', { tag: ['@positive', '@regression'], annotation: requirement('BRD 3.5.11.14') }, async ({ api }) => {
+      const res = await api.get(ASSIGNEES, { params: { prospectIds: byExecutive.prospectId, limit: 100 } });
+      await expect(res).toHaveStatus(200);
+      // The creator, or nobody when the creator is outside this Manager's downline.
+      for (const p of (await res.json()).data.items as { userId: string }[]) expect(p.userId).toBe(executive);
+    });
+
+    test('SALES-TARGETS-API-115 a Manager gives a target to an Executive of their downline, who becomes the owner', { tag: ['@positive', '@smoke', '@regression', '@destructive'], annotation: requirement('BRD 3.5.11.13', 'BRD 2.8.24') }, async ({ api, as }) => {
+      const res = await assign(api, await targetBody(api, [forManager.prospectId], downlineExecutive));
+      await expect(res).toHaveStatus(201);
+      const { data } = await res.json();
+      managersTarget = data.items[0].targetId;
+      targets.push(managersTarget);
+      expect(data.assigneeUserId).toBe(downlineExecutive);
+      const read = await as('super-admin').get(PROSPECT, { pathParams: { prospectId: forManager.prospectId } });
+      await expect(read).toHaveStatus(200);
+      expect((await read.json()).data).toMatchObject({ salesStage: 'NEW', currentOwner: { userId: downlineExecutive } });
+    });
+
+    test('SALES-TARGETS-API-116 a Manager cannot name themself or a Sales Head (422 / 4106)', { tag: ['@negative', '@regression'], annotation: requirement('BRD 3.5.11.13') }, async ({ api, as }) => {
+      for (const [who, userId] of [['themself', await userIdOf(api)], ['a Sales Head', await userIdOf(as('sales-head'))]] as const) {
+        await test.step(who, async () => {
+          const res = await assign(api, await targetBody(api, [spare.prospectId], userId));
+          await expect(res).toHaveStatus(422);
+          await expect(res).toHaveAppCode('4106');
+          await expect(res).toNotLeak();
+        });
+      }
+    });
+
+    test('SALES-TARGETS-API-117 a Manager cannot restart a Lost prospect (403 / 4133)', { tag: ['@negative', '@regression'], annotation: requirement('BRD 3.5.11.13') }, async ({ api }) => {
+      const res = await assign(api, await targetBody(api, [closed.prospectId], downlineExecutive));
+      await expect(res).toHaveStatus(403);
+      await expect(res).toHaveAppCode('4133');
+      await expect(res).toNotLeak();
+    });
+
+    test('SALES-TARGETS-API-118 a Manager gives an Executive-created prospect only to its creator (409 / 4123)', { tag: ['@negative', '@regression'], annotation: requirement('BRD 3.5.11.13') }, async ({ api }) => {
+      const res = await assign(api, await targetBody(api, [byExecutive.prospectId], downlineExecutive));
+      await expect(res).toHaveStatus(409);
+      await expect(res).toHaveAppCode('4123');
+      await expect(res).toNotLeak();
+    });
+
+    test('SALES-TARGETS-API-119 a Manager neither reads nor works the target of their downline (404 / 4113)', { tag: ['@negative', '@regression', '@security'], annotation: requirement('BRD 3.5.11.17', 'BRD 3.5.11.18') }, async ({ api, as }) => {
+      const read = await api.get(TARGET, { pathParams: { targetId: managersTarget } });
+      await expect(read).toHaveStatus(404);
+      await expect(read).toHaveAppCode('4113');
+      await expect(read).toNotLeak();
+      const moved = await change(api, managersTarget, await targetEtag(as('super-admin'), managersTarget), { toStage: 'CONTACTED' });
+      await expect(moved).toHaveStatus(404);
+      await expect(moved).toHaveAppCode('4113');
+      await expect(moved).toNotLeak();
+    });
+
+  });
+
+  test.describe('as the Sales Head', () => {
+    test.use({ role: 'sales-head' });
+    test('SALES-TARGETS-API-120 a Head is offered the Managers and Executives of their downline, never a Head', { tag: ['@positive', '@regression'], annotation: requirement('BRD 3.5.11.14') }, async ({ api }) => {
+      const me = await userIdOf(api);
+      const res = await api.get(ASSIGNEES, { params: { limit: 100 } });
+      await expect(res).toHaveStatus(200);
+      const { items } = (await res.json()).data as { items: { userId: string; positionCode: string }[] };
+      expect(items.map((p) => p.userId)).toContain(downlineManager);
+      expect(items.map((p) => p.userId)).not.toContain(me);
+      for (const p of items) expect(['SALES_MANAGER', 'SALES_EXECUTIVE']).toContain(p.positionCode);
+    });
+
+    test('SALES-TARGETS-API-121 a Head restarts a Lost prospect at New for a Manager of their downline', { tag: ['@positive', '@regression', '@destructive'], annotation: requirement('BRD 3.5.11.13') }, async ({ api, as }) => {
+      const res = await assign(api, await targetBody(api, [closed.prospectId], downlineManager));
+      await expect(res).toHaveStatus(201);
+      headsTarget = (await res.json()).data.items[0].targetId;
+      targets.push(headsTarget);
+      expect(await details(as('super-admin'), headsTarget)).toMatchObject({ targetStatus: 'OPEN', stage: { code: 'NEW' }, assignee: { userId: downlineManager } });
+    });
+
+    test('SALES-TARGETS-API-122 a Head may give an Executive-created prospect to someone else in their downline', { tag: ['@positive', '@regression', '@destructive'], annotation: requirement('BRD 3.5.11.13') }, async ({ api }) => {
+      const res = await assign(api, await targetBody(api, [byExecutive.prospectId], downlineManager));
+      await expect(res).toHaveStatus(201);
+      targets.push((await res.json()).data.items[0].targetId);
+    });
+
+    test('SALES-TARGETS-API-123 a Head cannot name themself (422 / 4106)', { tag: ['@negative', '@regression'], annotation: requirement('BRD 3.5.11.13') }, async ({ api }) => {
+      const res = await assign(api, await targetBody(api, [spare.prospectId], await userIdOf(api)));
+      await expect(res).toHaveStatus(422);
+      await expect(res).toHaveAppCode('4106');
+      await expect(res).toNotLeak();
+    });
+
+    test('SALES-TARGETS-API-124 a Head neither reads nor works the target of their downline (404 / 4113)', { tag: ['@negative', '@regression', '@security'], annotation: requirement('BRD 3.5.11.17', 'BRD 3.5.11.18') }, async ({ api, as }) => {
+      const read = await api.get(TARGET, { pathParams: { targetId: headsTarget } });
+      await expect(read).toHaveStatus(404);
+      await expect(read).toHaveAppCode('4113');
+      await expect(read).toNotLeak();
+      const moved = await change(api, headsTarget, await targetEtag(as('super-admin'), headsTarget), { toStage: 'CONTACTED' });
+      await expect(moved).toHaveStatus(404);
+      await expect(moved).toHaveAppCode('4113');
+      await expect(moved).toNotLeak();
+    });
+
   });
 });

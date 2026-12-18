@@ -20,6 +20,19 @@ Error code catalogue: BRD 2.8.0 "API Error Codes" (`data/brd/2-8-0-api-error-cod
 ## Roles (profile `roles`)
 SuperAdmin (`super-admin`, default), SalesHead (`sales-head`), Sales Manager (`sales-manager`), Sales Executive (`sales-executive`). Many platform routes say "Needs a current effective PLATFORM SUPER_ADMIN assignment": run those as `super-admin`. Sales routes: use the role the BRD page names. No role-permission (403 matrix) tests unless asked.
 
+## Who acts: the BRD's role, not the Super Admin
+The Super Admin may do almost everything, so tests drifted to it. Act as the role the BRD names for the action;
+use the Super Admin only where the BRD makes it the actor (Super-Admin-only routes, its explicit override, the root
+fallback) and for set-up or clean-up only it can do (inviting users).
+- **Approval routing** (`config/apps/banking/routing.ts`): a submitted prospect, an Executive's or a Manager's, goes
+  to the nearest Sales Head in the maker's reporting line, else the Super Admin root, never to a Manager (BRD 3.5.11.1,
+  3.5.12.0 D6). An Executive's target reassignment goes to their direct Sales Manager, else the nearest Sales Head,
+  else the root (BRD 3.5.12 "Reviewer routing"). Decide as that reviewer; a reviewer the request is not routed to
+  gets `404 / 5001`; the maker `403 / 5003`; the Super Admin may decide any request (BRD 3.5.12.3, 3.5.12.4).
+- Reassign Reviewer (3.5.12.5) and the OVERSIGHT list are Super Admin only; the review summary (3.5.12.7) is Super
+  Admin or Sales Head.
+- A Sales Head never submits for approval: their prospect is ACCEPTED at once (BRD 3.5.11.1).
+
 ## Confirmed by the API team (these override the BRD where they differ)
 - **Access token lifetime is 24 hours** (confirmed 2026-12-16). BRD 2.8.4 still says 10 minutes; the BRD is outdated. Do not write tests that expect a 10-minute expiry. A test may check that `accessTokenExpiresAt` is in the future.
 - **OTP challenge rules** are on separate BRD pages (3.3.2.2 non-secret config, 3.5.1.2 Verify Login MFA): an OTP challenge lives 600 s (then `401 / 1005`); 5 wrong codes per challenge, counted across resends: wrong codes while attempts remain are `401 / 1004`, the one that uses up the last attempt is `403 / 1006`, and later attempts must fail. Wrong OTPs never count toward the account lock (only wrong passwords do).

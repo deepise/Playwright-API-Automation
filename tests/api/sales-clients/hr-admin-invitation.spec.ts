@@ -1,12 +1,17 @@
 /**
  * Inviting a client's first user (the Bank HR Head, "HR Admin" on screen) and resending the invitation.
  * Sources: BRD 3.5.11.31, 3.5.11.32; flow 2.8.25.
- * Runs as: SuperAdmin. Needs an eligible Sales user and saved organisation details.
+ * Runs as: SuperAdmin; the client's owner, a Sales Manager and a Sales Head where the BRD lets them act (A14: the
+ * Super Admin for any client, every other role only for a client they own exactly, not a downline member's).
+ * The clients belong to the sales-executive test user, who works the target and sends the payment details; the Super
+ * Admin confirms the payment. Needs saved organisation details.
  *
  * Invitations go to example.test addresses. They cannot be withdrawn here: the QA banks end archived, so an
  * invitation cannot be accepted, and it expires on its own. Budget: 10 invitation requests per user and minute.
  */
 import { test, expect, random, requirement, type ApiClient } from '../../fixtures';
+import { userIdOf } from '../../../config/apps/banking/routing';
+import { deactivateUser, newSalesUser } from '../../../config/apps/banking/test-users';
 
 const CLIENT = '/api/v1/sales/clients/{tenantId}';
 const INVITE = '/api/v1/sales/clients/{tenantId}/hr-admin-invitation';
@@ -86,12 +91,19 @@ const PAYMENT_SEND = '/api/v1/sales/targets/{targetId}/payment-details/send';
 const PAYMENT_CONFIRM = '/api/v1/sales/targets/{targetId}/payment/confirm';
 const CLIENT_DEACTIVATE = '/api/v1/sales/clients/{tenantId}/deactivate';
 
-/** Takes a new bank through the sales flow until Confirm Payment makes it ACTIVE (BRD 2.8.24). Needs the organisation details. */
-async function newActiveBank(api: ApiClient, assigneeUserId?: string): Promise<Bank & { targetId: string }> {
+/**
+ * Takes a new bank through the sales flow until Confirm Payment makes it ACTIVE (BRD 2.8.24). Needs the organisation
+ * details. The Super Admin (`api`) assigns the target and confirms the payment (Super Admin only, BRD 3.5.11.24). The
+ * assignee works the target and sends the payment details (BRD 3.5.11.18, 3.5.11.23): pass their client; a user id
+ * (someone a test invited, who cannot sign in) or nothing leaves that to the Super Admin, who may act on any target.
+ */
+async function newActiveBank(api: ApiClient, assignee?: ApiClient | string): Promise<Bank & { targetId: string }> {
+  const worker = typeof assignee === 'object' ? assignee : api;
+  const assigneeUserId = typeof assignee === 'object' ? await userIdOf(assignee) : assignee;
   const bank = await newProspect(api);
   const targetId = await newTarget(api, bank.prospectId, assigneeUserId);
-  await moveStage(api, targetId, 'SUBSCRIPTION_REQUESTED');
-  const sent = await api.post(PAYMENT_SEND, { pathParams: { targetId }, data: { recipient: 'PRIMARY' }, headers: { 'Idempotency-Key': random.uuid() } });
+  await moveStage(worker, targetId, 'SUBSCRIPTION_REQUESTED');
+  const sent = await worker.post(PAYMENT_SEND, { pathParams: { targetId }, data: { recipient: 'PRIMARY' }, headers: { 'Idempotency-Key': random.uuid() } });
   await expect(sent).toHaveStatus(200);
   const paid = await api.post(PAYMENT_CONFIRM, { pathParams: { targetId }, headers: { 'If-Match': await targetEtag(api, targetId) } });
   await expect(paid).toHaveStatus(200);
@@ -117,8 +129,8 @@ async function details(api: ApiClient, tenantId: string) {
 }
 
 const clients: Client[] = [];
-async function client(api: ApiClient): Promise<Client> {
-  const c = await newActiveBank(api);
+async function client(api: ApiClient, assignee?: ApiClient | string): Promise<Client> {
+  const c = await newActiveBank(api, assignee);
   clients.push(c);
   return c;
 }
@@ -129,24 +141,28 @@ let invited: Client & { email: string };
 let archived: Client;
 let prospect: Bank;
 
-test.beforeAll(async ({ api }) => {
-  fresh = await client(api);
+// `as`: a hook runs as the role of the test it serves.
+test.beforeAll(async ({ as }) => {
+  const api = as('super-admin');
+  const executive = as('sales-executive');
+  fresh = await client(api, executive);
   const who = person();
-  invited = { ...(await client(api)), email: who.email };
+  invited = { ...(await client(api, executive)), email: who.email };
   await expect(await invite(api, invited.tenantId, who)).toHaveStatus(201);
-  archived = await newActiveBank(api);
+  archived = await newActiveBank(api, executive);
   await archiveClient(api, archived.tenantId);
   prospect = await newProspect(api);
 });
 
-test.afterAll(async ({ api }) => {
+test.afterAll(async ({ as }) => {
+  const api = as('super-admin');
   for (const { tenantId } of clients.splice(0)) await archiveClient(api, tenantId);
   if (prospect) await archiveProspect(api, prospect.prospectId);
 });
 
 test.describe('POST /api/v1/sales/clients/{tenantId}/hr-admin-invitation', { tag: '@sales-clients' }, () => {
-  test('SALES-CLIENTS-API-052 the invitation is queued and shown on the client; a replay sends nothing new', { tag: ['@positive', '@smoke', '@regression', '@destructive'], annotation: requirement('BRD 3.5.11.31', 'BRD 2.8.25') }, async ({ api }) => {
-    const { tenantId } = await client(api);
+  test('SALES-CLIENTS-API-052 the invitation is queued and shown on the client; a replay sends nothing new', { tag: ['@positive', '@smoke', '@regression', '@destructive'], annotation: requirement('BRD 3.5.11.31', 'BRD 2.8.25') }, async ({ api, as }) => {
+    const { tenantId } = await client(api, as('sales-executive'));
     const who = person();
     const headers = key();
     const res = await invite(api, tenantId, who, headers);
@@ -197,8 +213,13 @@ test.describe('POST /api/v1/sales/clients/{tenantId}/hr-admin-invitation', { tag
     await expect(res).toNotLeak();
   });
 
-  test('SALES-CLIENTS-API-057 the email of an active user is refused (409 / 1054)', { tag: ['@negative', '@regression', '@security'], annotation: requirement('BRD 3.5.11.31') }, async ({ api, user }) => {
-    const res = await invite(api, fresh.tenantId, { ...person(), email: user.email });
+  test('SALES-CLIENTS-API-057 the email of an active user is refused (409 / 1054)', { tag: ['@negative', '@regression', '@security'], annotation: requirement('BRD 3.5.11.31') }, async ({ api }) => {
+    // The signed-in Super Admin is an active user; the API gives the address (the optional <ROLE>_EMAIL may be unset).
+    const me = await api.get('/api/v1/identity/me');
+    await expect(me).toHaveStatus(200);
+    const { email } = (await me.json()).data;
+    expect(email, 'the signed-in user has an email address').toMatch(/@/);
+    const res = await invite(api, fresh.tenantId, { ...person(), email });
     await expect(res).toHaveStatus(409);
     await expect(res).toHaveAppCode('1054');
     await expect(res).toNotLeak();
@@ -302,5 +323,113 @@ test.describe('POST /api/v1/sales/clients/{tenantId}/hr-admin-invitation/resend'
     await expect(res).toHaveStatus(401);
     await expect(res).toHaveAppCode('1020');
     await expect(res).toNotLeak();
+  });
+});
+
+/**
+ * Who may invite (A14, BRD 3.5.11.30 A12): the exact owner of a client invites and sees its contacts in full; a Sales
+ * Manager sees a downline member's client masked and may not invite for it; a Sales Head sees every client in full but
+ * invites only for their own. Step tests, each as its own role (a hook would run as the role of the test it serves).
+ */
+test.describe('Inviting as the owner, a Sales Manager and a Sales Head', { tag: '@sales-clients' }, () => {
+  test.describe.configure({ mode: 'serial' });
+  let downlineExecutive = '';
+  let executivesClient: Client;
+  let managersClient: Client;
+  let headsClient: Client;
+  let downlineClient: Client;
+
+  test.afterAll(async ({ as }) => {
+    if (downlineExecutive) await deactivateUser(as('super-admin'), downlineExecutive);
+  });
+
+  test('SALES-CLIENTS-API-069 set-up, Super Admin: clients owned by the executive, the Manager, the Head and an executive under the Manager', { tag: ['@positive', '@regression', '@destructive'], annotation: requirement('BRD 3.5.11.31', 'BRD 2.8.7') }, async ({ api, as, mail }) => {
+    test.setTimeout(240_000);
+    const manager = as('sales-manager');
+    executivesClient = await client(api, as('sales-executive'));
+    managersClient = await client(api, manager);
+    headsClient = await client(api, as('sales-head'));
+    downlineExecutive = (await newSalesUser(api, mail, { managerUserId: await userIdOf(manager) })).userId;
+    downlineClient = await client(api, downlineExecutive);
+    expect((await details(api, downlineClient.tenantId)).relationship.executive.userId).toBe(downlineExecutive);
+  });
+
+  test.describe('as the Sales Executive who owns the client', () => {
+    test.use({ role: 'sales-executive' });
+    test('SALES-CLIENTS-API-070 the owner sees the contacts in full and invites the HR Admin', { tag: ['@positive', '@smoke', '@regression', '@destructive'], annotation: requirement('BRD 3.5.11.30', 'BRD 3.5.11.31') }, async ({ api }) => {
+      const before = await details(api, executivesClient.tenantId);
+      expect(before.contactsMasked).toBe(false);
+      expect(before.primaryContact.email).toMatch(/@example\.test$/);
+      expect(before.primaryContact.email).not.toContain('*');
+      expect(before.allowedActions).toEqual(['INVITE_HR_ADMIN']);
+      const who = person();
+      const res = await invite(api, executivesClient.tenantId, who);
+      await expect(res).toHaveStatus(201);
+      expect((await res.json()).data).toMatchObject({ tenantId: executivesClient.tenantId, hrAdminState: 'INVITED' });
+      expect((await details(api, executivesClient.tenantId)).hrAdmin).toMatchObject({ state: 'INVITED', email: who.email });
+    });
+  });
+
+  test.describe('as a Sales Manager', () => {
+    test.use({ role: 'sales-manager' });
+    test('SALES-CLIENTS-API-071 a Manager invites the HR Admin of a client they own', { tag: ['@positive', '@regression', '@destructive'], annotation: requirement('BRD 3.5.11.31') }, async ({ api }) => {
+      expect((await details(api, managersClient.tenantId)).contactsMasked).toBe(false);
+      const res = await invite(api, managersClient.tenantId);
+      await expect(res).toHaveStatus(201);
+      expect((await res.json()).data).toMatchObject({ tenantId: managersClient.tenantId, hrAdminState: 'INVITED' });
+    });
+
+    test('SALES-CLIENTS-API-072 a downline member\'s client is masked for a Manager and its HR Admin cannot be invited (403 / 2008)', { tag: ['@negative', '@regression', '@security'], annotation: requirement('BRD 3.5.11.30', 'BRD 3.5.11.31') }, async ({ api }) => {
+      const c = await details(api, downlineClient.tenantId);
+      expect(c.contactsMasked).toBe(true);
+      expect(c.primaryContact.email).toContain('*');
+      expect(c.primaryContact.mobileNumber).toBeNull();
+      expect(c.allowedActions).toEqual([]);
+      const res = await invite(api, downlineClient.tenantId);
+      await expect(res).toHaveStatus(403);
+      await expect(res).toHaveAppCode('2008');
+      await expect(res).toNotLeak();
+    });
+  });
+
+  test.describe('as a Sales Head', () => {
+    test.use({ role: 'sales-head' });
+    test('SALES-CLIENTS-API-073 a Head invites the HR Admin of a client they own', { tag: ['@positive', '@regression', '@destructive'], annotation: requirement('BRD 3.5.11.31') }, async ({ api }) => {
+      expect((await details(api, headsClient.tenantId)).allowedActions).toEqual(['INVITE_HR_ADMIN']);
+      const res = await invite(api, headsClient.tenantId);
+      await expect(res).toHaveStatus(201);
+      expect((await res.json()).data).toMatchObject({ tenantId: headsClient.tenantId, hrAdminState: 'INVITED' });
+    });
+
+    test('SALES-CLIENTS-API-074 a Head sees another owner\'s client in full but cannot invite its HR Admin (403 / 2008)', { tag: ['@negative', '@regression', '@security'], annotation: requirement('BRD 3.5.11.30', 'BRD 3.5.11.31') }, async ({ api }) => {
+      const c = await details(api, downlineClient.tenantId);
+      expect(c.contactsMasked).toBe(false);
+      expect(c.primaryContact.email).not.toContain('*');
+      expect(c.allowedActions).toEqual([]);
+      const res = await invite(api, downlineClient.tenantId);
+      await expect(res).toHaveStatus(403);
+      await expect(res).toHaveAppCode('2008');
+      await expect(res).toNotLeak();
+    });
+
+    test('SALES-CLIENTS-API-075 a Head cannot resend the invitation of another owner\'s client (403 / 2008)', { tag: ['@negative', '@regression', '@security'], annotation: requirement('BRD 3.5.11.32') }, async ({ api }) => {
+      const res = await resend(api, executivesClient.tenantId);
+      await expect(res).toHaveStatus(403);
+      await expect(res).toHaveAppCode('2008');
+      await expect(res).toNotLeak();
+    });
+  });
+
+  test.describe('as the Sales Executive who owns the client, after the cooldown', () => {
+    test.use({ role: 'sales-executive' });
+    test('SALES-CLIENTS-API-076 the owner resends the invitation', { tag: ['@positive', '@regression', '@destructive', '@slow'], annotation: requirement('BRD 3.5.11.32') }, async ({ api }) => {
+      const { hrAdmin } = await details(api, executivesClient.tenantId);
+      const wait = Math.max(0, new Date(hrAdmin.invitation.nextResendAt).getTime() - Date.now()) + 1_000;
+      test.setTimeout(wait + 90_000);
+      await new Promise((r) => setTimeout(r, wait));
+      const res = await resend(api, executivesClient.tenantId);
+      await expect(res).toHaveStatus(200);
+      expect((await res.json()).data).toMatchObject({ tenantId: executivesClient.tenantId, invitationId: hrAdmin.invitation.invitationId, resendCount: hrAdmin.invitation.resendCount + 1 });
+    });
   });
 });

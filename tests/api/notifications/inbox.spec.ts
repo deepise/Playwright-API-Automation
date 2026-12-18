@@ -1,7 +1,8 @@
 /**
  * In-app inbox: list, badge, details, read, archive and dismiss.
  * Sources: BRD 3.5.9.1 to 3.5.9.6; flow 2.8.19.
- * Runs as: Sales Executive (the inbox) and SuperAdmin (approves, which is what creates the notifications).
+ * Runs as: Sales Executive (the inbox) and Sales Head (the routed reviewer approves, which is what creates the
+ * notifications). Needs the Sales Head test user to be the nearest Sales Head above the executive.
  *
  * The second part consists of serial steps on two notifications of its own: after a failure the remaining ones are
  * skipped. It needs a Sales Head above the executive, as every submission does.
@@ -265,15 +266,17 @@ test.describe('States of a notification', { tag: '@notifications' }, () => {
 
   });
 
+  // The routed reviewer of an executive's prospect is the nearest Sales Head (BRD 3.5.11.1, 3.5.12.0 D6).
   test.describe('POST /api/v1/approvals/{approvalRequestId}/approve', () => {
-    test('NOTIFICATIONS-API-024 a Super Admin approves both submissions', { tag: ['@positive', '@regression', '@destructive'], annotation: requirement('BRD 3.5.12.3', 'BRD 2.8.19') }, async ({ api }) => {
+    test.use({ role: 'sales-head' });
+    test('NOTIFICATIONS-API-024 the Sales Head, their reviewer, approves both submissions', { tag: ['@positive', '@regression', '@destructive'], annotation: requirement('BRD 3.5.12.3', 'BRD 2.8.19') }, async ({ api, as }) => {
       for (const { approvalRequestId, prospectId } of submissions) {
         const request = await api.get(APPROVAL, { pathParams: { approvalRequestId } });
         await expect(request).toHaveStatus(200);
         const res = await api.post(APPROVE, { pathParams: { approvalRequestId }, data: {}, headers: { 'X-Approval-Version': (await request.json()).data.approvalVersion, 'Idempotency-Key': random.uuid() } });
         await expect(res).toHaveStatus(200);
         since ||= (await res.json()).data.decidedAt;
-        await archiveProspect(api, prospectId);
+        await archiveProspect(as('super-admin'), prospectId);
       }
     });
 

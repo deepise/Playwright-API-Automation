@@ -4,7 +4,8 @@
  * Runs as: SuperAdmin, on the user's own settings.
  *
  * The one test that saves a preference picks a target without a saved value, saves the value that already applies and
- * resets it, so what the user receives never changes.
+ * resets it, so what the user receives never changes. The PUT tests share the user's settings, so they run one after
+ * another.
  */
 import { test, expect, random, requirement, type ApiClient } from '../../fixtures';
 
@@ -61,6 +62,10 @@ test.describe('GET /api/v1/notifications/preferences', { tag: '@notifications' }
 });
 
 test.describe('PUT /api/v1/notifications/preferences', { tag: '@notifications' }, () => {
+  // One user's settings: 036 and 038 pick the same unsaved target, so in parallel 038 could read 036's value.
+  // In order, one worker; a failure does not skip the others.
+  test.describe.configure({ mode: 'default' });
+
   test('NOTIFICATIONS-API-036 a preference is saved, needs its row version to change and goes back to the default', { tag: ['@positive', '@smoke', '@regression', '@destructive'], annotation: requirement('BRD 3.5.9.8', 'BRD 2.8.19') }, async ({ api }) => {
     const before = (await preferences(api)).find((p) => p.isConfigurable && p.preferenceId === null);
     test.skip(!before, 'every configurable target already has a saved value');

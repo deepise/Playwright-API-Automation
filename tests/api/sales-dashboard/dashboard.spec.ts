@@ -1,7 +1,7 @@
 /**
  * Sales Dashboard: one read with a section per permission.
  * Sources: BRD 3.5.11.40; flow 2.8.31. Read-only.
- * Runs as: SuperAdmin; the scope tests as Sales Manager and Sales Executive.
+ * Runs as: SuperAdmin; the scope tests as Sales Head, Sales Manager and Sales Executive (BRD 2.8.31 "Who sees what").
  */
 import { test, expect, requirement } from '../../fixtures';
 
@@ -61,6 +61,40 @@ test.describe('GET /api/v1/sales/dashboard', { tag: '@sales-dashboard' }, () => 
     await expect(res).toHaveStatus(401);
     await expect(res).toHaveAppCode('1020');
     await expect(res).toNotLeak();
+  });
+
+  test.describe('as a Sales Head', () => {
+    test.use({ role: 'sales-head' });
+    test('SALES-DASHBOARD-API-009 a Sales Head sees the achievement of the whole organisation but only their own targets', { tag: ['@positive', '@regression'], annotation: requirement('BRD 3.5.11.40', 'BRD 2.8.31') }, async ({ api }) => {
+      const res = await api.get(DASHBOARD);
+      await expect(res).toHaveStatus(200);
+      const { data } = await res.json();
+      expect(data).toMatchObject({
+        scope: 'ALL',
+        achievement: { scope: 'ALL' },
+        needsAttention: { scope: 'ALL' },
+        myPage: { scope: 'OWN' },
+        salesTeam: { scope: 'ALL' },
+        activeClients: { scope: 'ALL' },
+        backlog: { scope: 'ALL' },
+        userManagement: { scope: 'ALL' },
+      });
+    });
+
+    test('SALES-DASHBOARD-API-010 a Sales Head sees the same clients, backlog and users as the Super Admin', { tag: ['@positive', '@regression'], annotation: requirement('BRD 3.5.11.40', 'BRD 2.8.31') }, async ({ api, as }) => {
+      const figures = async (client: typeof api) => {
+        const res = await client.get(DASHBOARD);
+        await expect(res).toHaveStatus(200);
+        const { activeClients, backlog, userManagement } = (await res.json()).data;
+        return { activeClients, backlog, userManagement };
+      };
+      const admin = as('super-admin');
+      // Other tests create banks and users at the same time: read both back to back until nothing falls in between.
+      await expect
+        .poll(async () => { const [head, sa] = [await figures(api), await figures(admin)]; return JSON.stringify(head) === JSON.stringify(sa); }, { message: 'same organisation-wide sections for both', timeout: 30_000 })
+        .toBe(true);
+    });
+
   });
 
   test.describe('as a Sales Manager', () => {

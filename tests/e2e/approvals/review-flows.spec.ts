@@ -1,11 +1,15 @@
 /**
  * Review journeys between an executive and the reviewer.
- * Sources: BRD 2.8.23, 2.8.24, 3.5.11.7, 3.5.11.22, 3.5.12.3, 3.5.12.4.
- * Runs as: Sales Executive and SuperAdmin; each step runs as its own role, in order.
- * Needs a Sales Head above the executive. The colleague of the reassignment flow is created by the flow itself.
+ * Sources: BRD 2.8.23, 2.8.24, 3.5.11.7, 3.5.11.22, 3.5.12.3, 3.5.12.4, 3.5.12.0 D6.
+ * Runs as the BRD's actors, each step as its own role, in order: the Sales Executive asks; the routed reviewer
+ * decides (a prospect: the nearest Sales Head; a target reassignment: the executive's direct Sales Manager, else the
+ * Sales Head). The SuperAdmin only sets up (a new colleague, a target) and cleans up.
+ * Needs: the Sales Head test user is the nearest Sales Head above the executive, and the executive's reassignment
+ * reviewer is one of the test users. The colleague of the reassignment flow is created by the flow itself.
  */
 import { test, expect, random, requirement, type ApiClient } from '../../fixtures';
 import { deactivateUser, managerOf, newSalesUser } from '../../../config/apps/banking/test-users';
+import { prospectReviewer, reassignmentReviewer, roleOf, userIdOf } from '../../../config/apps/banking/routing';
 
 const ME = '/api/v1/identity/me';
 const APPROVALS = '/api/v1/approvals';
@@ -124,9 +128,17 @@ test.describe('A rejected prospect is corrected and approved', { tag: '@approval
 
   });
 
-  test('APPROVALS-E2E-002 step 2, Super Admin: rejects it with a reason', { tag: ['@e2e', '@regression', '@destructive'], annotation: requirement('BRD 2.8.23', 'BRD 3.5.12.4') }, async ({ api }) => {
-    const res = await api.post(REJECT, { pathParams: { approvalRequestId: mine.approvalRequestId }, data: { reasonCode: 'INVALID_DETAILS', reviewNote: 'QA: correct the name' }, headers: await headers(api, mine.approvalRequestId) });
-    await expect(res).toHaveStatus(200);
+  test.describe('step 2, Sales Head', () => {
+    test.use({ role: 'sales-head' });
+    test('APPROVALS-E2E-002 step 2, Sales Head: the request is routed to them, and they reject it with a reason', { tag: ['@e2e', '@regression', '@destructive'], annotation: requirement('BRD 2.8.23', 'BRD 3.5.12.4', 'BRD 3.5.12.0') }, async ({ api, as }) => {
+      const me = await userIdOf(api);
+      const asked = await request(api, mine.approvalRequestId);
+      expect(asked.approver.userId, 'routed to the nearest Sales Head').toBe(me);
+      expect(await prospectReviewer(as('super-admin'), asked.submittedBy.userId)).toBe(me);
+      const res = await api.post(REJECT, { pathParams: { approvalRequestId: mine.approvalRequestId }, data: { reasonCode: 'INVALID_DETAILS', reviewNote: 'QA: correct the name' }, headers: await headers(api, mine.approvalRequestId) });
+      await expect(res).toHaveStatus(200);
+    });
+
   });
 
   test.describe('step 3, Sales Executive', () => {
@@ -151,16 +163,21 @@ test.describe('A rejected prospect is corrected and approved', { tag: '@approval
 
   });
 
-  test('APPROVALS-E2E-004 step 4, Super Admin: approves the new revision and can assign a target to it', { tag: ['@e2e', '@smoke', '@regression', '@destructive'], annotation: requirement('BRD 2.8.23', 'BRD 3.5.12.3') }, async ({ api }) => {
-    const res = await api.post(APPROVE, { pathParams: { approvalRequestId: mine.approvalRequestId }, data: {}, headers: await headers(api, mine.approvalRequestId) });
-    await expect(res).toHaveStatus(200);
-    const read = await api.get(PROSPECT, { pathParams: { prospectId: mine.prospectId } });
-    await expect(read).toHaveStatus(200);
-    const { data } = await read.json();
-    expect(data).toMatchObject({ admissionState: 'ACCEPTED', bank: { name: mine.name } });
-    const targetId = await newTarget(api, mine.prospectId, data.currentOwner.userId);
-    await moveStage(api, targetId, 'LOST', 'QA clean-up');
-    await archiveProspect(api, mine.prospectId);
+  test.describe('step 4, Sales Head', () => {
+    test.use({ role: 'sales-head' });
+    test('APPROVALS-E2E-004 step 4, Sales Head: approves the new revision and can assign a target to it', { tag: ['@e2e', '@smoke', '@regression', '@destructive'], annotation: requirement('BRD 2.8.23', 'BRD 3.5.12.3', 'BRD 3.5.11.13') }, async ({ api, as }) => {
+      const res = await api.post(APPROVE, { pathParams: { approvalRequestId: mine.approvalRequestId }, data: {}, headers: await headers(api, mine.approvalRequestId) });
+      await expect(res).toHaveStatus(200);
+      const read = await api.get(PROSPECT, { pathParams: { prospectId: mine.prospectId } });
+      await expect(read).toHaveStatus(200);
+      const { data } = await read.json();
+      expect(data).toMatchObject({ admissionState: 'ACCEPTED', bank: { name: mine.name } });
+      const targetId = await newTarget(api, mine.prospectId, data.currentOwner.userId);
+      const admin = as('super-admin');
+      await moveStage(admin, targetId, 'LOST', 'QA clean-up');
+      await archiveProspect(admin, mine.prospectId);
+    });
+
   });
 });
 
@@ -213,10 +230,12 @@ test.describe('A target reassignment is requested and approved', { tag: '@approv
 
   });
 
-  test('APPROVALS-E2E-008 step 4, Super Admin: approves it and the target moves to the colleague', { tag: ['@e2e', '@smoke', '@regression', '@destructive'], annotation: requirement('BRD 2.8.24', 'BRD 3.5.12.3') }, async ({ api }) => {
-    const asked = await request(api, approvalRequestId);
-    expect(asked).toMatchObject({ requestType: 'TARGET_REASSIGNMENT', status: 'PENDING', subject: null, targetReassignment: { targetId, currentAssignee: { userId: executive }, proposedAssignee: { userId: colleague }, reason: 'QA hand-over' } });
-    const res = await api.post(APPROVE, { pathParams: { approvalRequestId }, data: {}, headers: await headers(api, approvalRequestId) });
+  test('APPROVALS-E2E-008 step 4, the routed reviewer (the direct Sales Manager, else the Sales Head): approves it and the target moves to the colleague', { tag: ['@e2e', '@smoke', '@regression', '@destructive'], annotation: requirement('BRD 2.8.24', 'BRD 3.5.12.3', 'BRD 3.5.12') }, async ({ api, as }) => {
+    const expected = await reassignmentReviewer(api, executive);
+    const reviewer = as(await roleOf(as, expected));
+    const asked = await request(reviewer, approvalRequestId);
+    expect(asked).toMatchObject({ requestType: 'TARGET_REASSIGNMENT', status: 'PENDING', subject: null, approver: { userId: expected }, targetReassignment: { targetId, currentAssignee: { userId: executive }, proposedAssignee: { userId: colleague }, reason: 'QA hand-over' } });
+    const res = await reviewer.post(APPROVE, { pathParams: { approvalRequestId }, data: {}, headers: await headers(reviewer, approvalRequestId) });
     await expect(res).toHaveStatus(200);
     expect((await res.json()).data).toMatchObject({ status: 'APPROVED', admissionState: null });
     const target = await api.get(TARGET, { pathParams: { targetId } });

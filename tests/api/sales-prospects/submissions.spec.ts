@@ -187,7 +187,7 @@ test.describe('POST /api/v1/sales/prospects/{prospectId}/resubmit', { tag: '@sal
     const off = await withdraw(api, s.prospectId, (await current(api, s.prospectId)).etag);
     await expect(off).toHaveStatus(200);
     const name = `QA Bank ${random.string(8)}`;
-    const res = await resubmit(api, s.prospectId, off.headers()['etag'] ?? '', { ...s.body, bank: { ...s.body.bank, name } });
+    const res = await resubmit(api, s.prospectId, (await current(api, s.prospectId)).etag, { ...s.body, bank: { ...s.body.bank, name } });
     await expect(res).toHaveStatus(200);
     const { data } = await res.json();
     expect(data).toMatchObject({ prospectId: s.prospectId, tenantId: s.data.tenantId, tenantCode: s.data.tenantCode, admissionState: 'PENDING_REVIEW', submissionRevision: 2 });
