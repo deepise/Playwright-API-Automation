@@ -1,0 +1,83 @@
+{
+  "$comment": "Written by npm run generate/update -- <module> --done. Do not edit by hand.",
+  "modules": {
+    "approvals": {
+      "generatedAt": "2026-12-17T06:34:54.260Z",
+      "specSha": "8684fd7e099a4ab310e31e56987d8fca21e601456e15ce19e8b8ef18934d527c",
+      "specVersion": "2.2.1",
+      "brdGeneratedAt": "2026-12-17T04:53:21.684Z"
+    },
+    "audit": {
+      "generatedAt": "2026-12-17T06:40:29.684Z",
+      "specSha": "8684fd7e099a4ab310e31e56987d8fca21e601456e15ce19e8b8ef18934d527c",
+      "specVersion": "2.2.1",
+      "brdGeneratedAt": "2026-12-17T04:53:21.684Z"
+    },
+    "authorization": {
+      "generatedAt": "2026-12-17T05:35:09.496Z",
+      "specSha": "8684fd7e099a4ab310e31e56987d8fca21e601456e15ce19e8b8ef18934d527c",
+      "specVersion": "2.2.1",
+      "brdGeneratedAt": "2026-12-17T04:53:21.684Z"
+    },
+    "health": {
+      "generatedAt": "2026-12-17T06:40:20.884Z",
+      "specSha": "8684fd7e099a4ab310e31e56987d8fca21e601456e15ce19e8b8ef18934d527c",
+      "specVersion": "2.2.1",
+      "brdGeneratedAt": "2026-12-17T04:53:21.684Z"
+    },
+    "notifications": {
+      "generatedAt": "2026-12-17T06:40:35.434Z",
+      "specSha": "8684fd7e099a4ab310e31e56987d8fca21e601456e15ce19e8b8ef18934d527c",
+      "specVersion": "2.2.1",
+      "brdGeneratedAt": "2026-12-17T04:53:21.684Z"
+    },
+    "sales-clients": {
+      "generatedAt": "2026-12-17T06:33:35.153Z",
+      "specSha": "8684fd7e099a4ab310e31e56987d8fca21e601456e15ce19e8b8ef18934d527c",
+      "specVersion": "2.2.1",
+      "brdGeneratedAt": "2026-12-17T04:53:21.684Z"
+    },
+    "sales-dashboard": {
+      "generatedAt": "2026-12-17T06:40:23.790Z",
+      "specSha": "8684fd7e099a4ab310e31e56987d8fca21e601456e15ce19e8b8ef18934d527c",
+      "specVersion": "2.2.1",
+      "brdGeneratedAt": "2026-12-17T04:53:21.684Z"
+    },
+    "sales-organisation-details": {
+      "generatedAt": "2026-12-17T06:40:26.601Z",
+      "specSha": "8684fd7e099a4ab310e31e56987d8fca21e601456e15ce19e8b8ef18934d527c",
+      "specVersion": "2.2.1",
+      "brdGeneratedAt": "2026-12-17T04:53:21.684Z"
+    },
+    "sales-performance": {
+      "generatedAt": "2026-12-17T06:40:32.519Z",
+      "specSha": "8684fd7e099a4ab310e31e56987d8fca21e601456e15ce19e8b8ef18934d527c",
+      "specVersion": "2.2.1",
+      "brdGeneratedAt": "2026-12-17T04:53:21.684Z"
+    },
+    "sales-prospects": {
+      "generatedAt": "2026-12-17T06:30:06.506Z",
+      "specSha": "8684fd7e099a4ab310e31e56987d8fca21e601456e15ce19e8b8ef18934d527c",
+      "specVersion": "2.2.1",
+      "brdGeneratedAt": "2026-12-17T04:53:21.684Z"
+    },
+    "sales-targets": {
+      "generatedAt": "2026-12-17T06:30:09.535Z",
+      "specSha": "8684fd7e099a4ab310e31e56987d8fca21e601456e15ce19e8b8ef18934d527c",
+      "specVersion": "2.2.1",
+      "brdGeneratedAt": "2026-12-17T04:53:21.684Z"
+    },
+    "tenants": {
+      "generatedAt": "2026-12-17T06:33:38.135Z",
+      "specSha": "8684fd7e099a4ab310e31e56987d8fca21e601456e15ce19e8b8ef18934d527c",
+      "specVersion": "2.2.1",
+      "brdGeneratedAt": "2026-12-17T04:53:21.684Z"
+    },
+    "users": {
+      "generatedAt": "2026-12-16T13:39:37.597Z",
+      "specSha": "8684fd7e099a4ab310e31e56987d8fca21e601456e15ce19e8b8ef18934d527c",
+      "specVersion": "2.2.1",
+      "brdGeneratedAt": "2026-12-16T13:11:52.529Z"
+    }
+  }
+}
