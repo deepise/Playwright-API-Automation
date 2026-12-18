@@ -15,9 +15,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { ROOT_DIR } from '../config/env';
 import { loadAppProfile } from '../src/core/config/app-profile';
-import { normalizePathKey, normalizeSpec } from '../src/core/swagger/openapi';
-
-const ID = /^([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-\d{3,})\b/;
+import { normalizeSpec } from '../src/core/swagger/openapi';
+import { TEST_ID as ID, endpointCalls, stripComments } from '../src/core/generation/spec-scan';
 const TYPE_TAGS = ['@positive', '@negative', '@e2e'];
 
 interface JsonSpec { title: string; file: string; line: number; tags?: string[]; tests: Array<{ projectName: string }> }
@@ -84,7 +83,7 @@ const byRole = new Map<string, number>();
 for (const file of files) {
   const src = fs.readFileSync(path.join(ROOT_DIR, file), 'utf8');
   const lineOf = (i: number) => src.slice(0, i).split('\n').length;
-  const code = src.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' ')).replace(/\/\/[^\n]*/g, (c) => ' '.repeat(c.length));
+  const code = stripComments(src);
 
   for (const m of code.matchAll(/from\s+['"]@playwright\/test['"]/g)) errors.push(`${file}:${lineOf(m.index!)}: import test/expect from the fixtures file (e.g. '../../fixtures'), not @playwright/test`);
   for (const m of code.matchAll(/process\.env/g)) errors.push(`${file}:${lineOf(m.index!)}: do not read process.env in specs: use requireEnv('NAME') or the user fixture`);
@@ -99,12 +98,8 @@ for (const file of files) {
   byRole.set(fileRole, (byRole.get(fileRole) ?? 0) + n);
 
   if (specKeys) {
-    const consts = new Map([...code.matchAll(/const\s+([A-Za-z_]\w*)\s*=\s*(['"`])(\/[^'"`]*)\2/g)].map((m) => [m[1]!, m[3]!]));
-    for (const m of code.matchAll(/\bapi(?:\.as\([^)]*\))?\.(get|post|put|patch|delete|head)\(\s*(?:(['"`])(\/[^'"`]*)\2|([A-Za-z_]\w*))/g)) {
-      const p = m[3] ?? consts.get(m[4] ?? '');
-      if (!p) continue;
-      const key = `${m[1]!.toUpperCase()} ${normalizePathKey(p.replace(/\$\{[^}]+\}/g, '{x}').split('?')[0]!)}`;
-      if (!specKeys.has(key)) warnings.push(`${file}:${lineOf(m.index!)}: ${m[1]!.toUpperCase()} ${p} is not in the current spec`);
+    for (const c of endpointCalls(code)) {
+      if (!specKeys.has(c.key)) warnings.push(`${file}:${lineOf(c.index)}: ${c.method} ${c.path} is not in the current spec`);
     }
   }
 }

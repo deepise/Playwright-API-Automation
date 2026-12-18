@@ -21,11 +21,16 @@ export default defineConfig({
   retries: 0,
   // OTP mails can take a while: leave room for IMAP polling inside a test.
   timeout: 4 * 60_000,
-  reporter: [
-    ['list'],
-    ['html', { outputFolder: 'reports/html', open: 'never' }],
-    ['json', { outputFile: 'reports/results.json' }],
-  ],
+  // `--list` runs nothing: only print the list, so the last real run's reports are not overwritten.
+  reporter: process.argv.includes('--list')
+    ? [['list']]
+    : [
+        ['list'],
+        ['html', { outputFolder: 'reports/html', open: 'never' }],
+        ['json', { outputFile: 'reports/results.json' }],
+        // Why tests failed (likely bug or not) and why they were skipped: console + reports/triage.md.
+        ['./src/runner/triage-reporter.ts'],
+      ],
   projects: [
     { name: 'session-setup', testMatch: new RegExp(`${S}tests${S}_setup${S}session\\.setup\\.ts$`) },
     { name: AUTH_PROJECT, testMatch: authSpecs },

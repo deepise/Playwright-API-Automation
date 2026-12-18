@@ -24,6 +24,8 @@ export interface NormalizedOperation {
   path: string;
   operationId?: string;
   summary?: string;
+  /** Free-text description (who may call it, preconditions, error cases). Not compared by the diff. */
+  description?: string;
   tags: string[];
   deprecated: boolean;
   params: NormalizedParam[];
@@ -166,6 +168,7 @@ export function normalizeSpec(doc: unknown): NormalizedSpec {
         path,
         operationId: typeof op.operationId === 'string' ? op.operationId : undefined,
         summary: typeof op.summary === 'string' ? op.summary : undefined,
+        description: typeof op.description === 'string' ? op.description : undefined,
         tags: Array.isArray(op.tags) ? op.tags.map(String) : [],
         deprecated: op.deprecated === true,
         params,

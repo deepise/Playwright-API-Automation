@@ -14,15 +14,20 @@
  *   user   that role's test user: username, password, email, deviceId (skips the test if not configured)
  *   api    HTTP client as that role (see src/core/http/api-client.ts): session reused across the
  *          whole run, re-login on expiry, recent MFA for sensitive endpoints, masked request log
+ *   as     as('<role>'): the same client as another role, for flows across roles and for clean-up in hooks
+ *          (a hook runs as the role of the test it serves, not of its describe)
  *   otp    otp.read(() => trigger) -> { response, code }: reads the OTP mail the trigger causes
+ *   mail   mail.address(): a new address in the test mailbox; mail.read(() => trigger, { to, pattern }) ->
+ *          { response, value }: a link or token from the mail the trigger sends there
  *   auth   auth.login() / auth.stepUp(): run the app's login / step-up flow as a test and cache the result
  *
  * Every test gets a steps.json attachment with its requests and responses (secrets masked).
  * Tests in the "auth" project run one at a time (auth-flow lock): their logins would otherwise
  * replace another worker's pending login challenge for the same user.
  */
-import { test as base, expect as baseExpect } from '@playwright/test';
-import { missingRoleEnv, runtimeEnv } from '../../config/env';
+import { test as base, expect as baseExpect, type TestInfo } from '@playwright/test';
+import { missingRoleEnv, otpEnv, runtimeEnv } from '../../config/env';
+import { TestMail } from '../core/auth/test-mail';
 import { getRole, loadAppProfile } from '../core/config/app-profile';
 import type { RoleDef } from '../core/config/app-profile.schema';
 import type { RoleUser } from '../core/auth/flows';
@@ -37,6 +42,7 @@ export { random } from '../core/util/random';
 export type { RoleUser } from '../core/auth/flows';
 export type { ApiClient, RequestOptions } from '../core/http/api-client';
 export type { OtpReader } from '../core/auth/otp-reader';
+export type { TestMail } from '../core/auth/test-mail';
 
 import { AUTH_PROJECT } from './projects';
 
@@ -56,9 +62,14 @@ interface Ctx {
 }
 
 type Options = { role: string };
-type Fixtures = { user: RoleUser; api: ApiClient; otp: OtpReader; auth: AuthActions; _ctx: Ctx };
+type Fixtures = { user: RoleUser; api: ApiClient; as: (role: string) => ApiClient; mail: TestMail; otp: OtpReader; auth: AuthActions; _ctx: Ctx };
 
 const profile = loadAppProfile();
+
+function skipUnlessConfigured(def: RoleDef, testInfo: TestInfo) {
+  const missing = missingRoleEnv(def.envPrefix);
+  if (missing.length) testInfo.skip(true, `role ${def.title} not configured: set ${missing.join(', ')}`);
+}
 
 export const test = base.extend<Options & Fixtures>({
   role: [profile.roles.default, { option: true }],
@@ -74,10 +85,7 @@ export const test = base.extend<Options & Fixtures>({
       const log = (l: StepLog) => {
         logs.push(l);
       };
-      const requireLogin = () => {
-        const missing = missingRoleEnv(def.envPrefix);
-        if (missing.length) testInfo.skip(true, `role ${def.title} not configured: set ${missing.join(', ')}`);
-      };
+      const requireLogin = () => skipUnlessConfigured(def, testInfo);
       const sessions = getSessionManager();
       sessions.onMintStep = log;
       setActiveSecrets(secrets);
@@ -101,21 +109,30 @@ export const test = base.extend<Options & Fixtures>({
     await use(u);
   },
 
-  api: async ({ request, _ctx }, use) => {
-    const email = () => (missingRoleEnv(_ctx.def.envPrefix).length ? undefined : roleUser(_ctx.def).email);
-    await use(
-      new ApiClient({
+  as: async ({ request, _ctx }, use, testInfo) => {
+    await use((role) => {
+      const def = role === _ctx.def.key ? _ctx.def : getRole(role, profile);
+      return new ApiClient({
         request,
         baseUrl: runtimeEnv().BASE_API_URL,
         profile,
-        role: _ctx.def,
+        role: def,
         tokens: getSessionManager(),
         secrets: _ctx.secrets,
         onLog: _ctx.log,
-        onNeedsLogin: _ctx.requireLogin,
-        recipient: email,
-      }),
-    );
+        onNeedsLogin: () => skipUnlessConfigured(def, testInfo),
+        recipient: () => (missingRoleEnv(def.envPrefix).length ? undefined : roleUser(def).email),
+      });
+    });
+  },
+
+  api: async ({ as, role }, use) => {
+    await use(as(role));
+  },
+
+  mail: async ({ _ctx }, use, testInfo) => {
+    if (otpEnv().source !== 'imap') testInfo.skip(true, 'needs the test mailbox: OTP_SOURCE=imap');
+    await use(new TestMail(new OtpReader(getOtpProvider(), _ctx.secrets, { onNote: (n) => _ctx.log({ label: n, note: n }) })));
   },
 
   otp: async ({ _ctx }, use) => {

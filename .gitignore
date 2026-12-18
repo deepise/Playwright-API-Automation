@@ -15,8 +15,9 @@ reports/*
 test-results/
 playwright-report/
 
-# Local-only generation scratch (filled prompt bundles handed to Claude)
+# Local-only generation scratch: generation/update briefs (npm run generate/update), profile backups
 .work/
+.gen/
 
 # Swagger history archive can grow large; current/previous + diffs are committed
 data/swagger/history/

@@ -1,0 +1,64 @@
+/**
+ * {{METHOD}} {{PATH}}: {{SUMMARY}}
+ * Sources: spec operation {{OPERATION_ID}}; BRD {{BRD_SECTIONS}}.
+ * Runs as: {{ROLE_TITLE}}. {{NOTES}}
+ *
+ * File: tests/api/{{MODULE}}/{{RESOURCE}}-{{ACTION}}.spec.ts  (one endpoint, or one resource's few endpoints)
+ * Shape only: replace every {{...}}, delete what does not apply, keep one test() per case.
+ */
+import { test, expect, random, requirement } from '../../fixtures';
+
+const PATH = '{{PATH}}';
+const BRD = requirement('BRD {{BRD_SECTION}}');
+
+/** A valid request body built from the spec's required fields and the BRD's rules. */
+const validBody = () => ({
+  // name: `QA ${random.string(8)}`,
+});
+
+test.describe('{{METHOD}} {{PATH}}', { tag: '@{{MODULE}}' }, () => {
+  // Only when the action is not the default role's: a key from the profile's roles.
+  // test.use({ role: '{{ROLE_KEY}}' });
+
+  test('{{ID_1}} {{what succeeds, in plain words}}', { tag: ['@positive', '@smoke', '@regression', '@destructive'], annotation: BRD }, async ({ api }) => {
+    const body = validBody();
+    const res = await api.{{method}}(PATH, { data: body /* , headers: { 'Idempotency-Key': random.uuid() } */ });
+    await expect(res).toHaveStatus({{SUCCESS_STATUS}});
+    const { data } = await res.json();
+    // Business assertions only from the BRD; field shape from the spec.
+    // expect(data.name).toBe(body.name);
+    // expect(data.status).toBe('ACTIVE');
+  });
+
+  test('{{ID_2}} {{a required field is missing}} is a validation error (400 / 0001)', { tag: ['@negative', '@regression'], annotation: BRD }, async ({ api }) => {
+    const { /* requiredField, */ ...rest } = validBody();
+    const res = await api.{{method}}(PATH, { data: rest });
+    await expect(res).toHaveStatus(400);
+    await expect(res).toHaveAppCode('0001');
+    await expect(res).toNotLeak();
+  });
+
+  test('{{ID_3}} {{a business rule is broken}} is refused ({{STATUS}} / {{CODE}})', { tag: ['@negative', '@regression'], annotation: BRD }, async ({ api }) => {
+    // Arrange the state the rule needs (create it here; never rely on data you did not create).
+    const res = await api.{{method}}(PATH, { data: validBody() });
+    await expect(res).toHaveStatus({{STATUS}});
+    await expect(res).toHaveAppCode('{{CODE}}');
+    await expect(res).toNotLeak();
+  });
+
+  test('{{ID_4}} without a token is refused (401 / {{SESSION_CODE}})', { tag: ['@negative', '@regression', '@security'], annotation: BRD }, async ({ api }) => {
+    const res = await api.{{method}}(PATH, { auth: 'none', data: validBody() });
+    await expect(res).toHaveStatus(401);
+    await expect(res).toHaveAppCode('{{SESSION_CODE}}');
+    await expect(res).toNotLeak();
+  });
+
+  // Behaviour the BRD does not describe: contract-only (status + documented code), with a note.
+  // test('{{ID_5}} ...', { tag: ['@negative', '@regression'], annotation: [{ type: 'notes', description: 'Contract-only: from the spec, no BRD rule.' }] }, ...)
+
+  // BRD and spec disagree: write the test to the BRD and mark it.
+  // test('{{ID_6}} ...', { tag: [...], annotation: BRD }, async ({ api }) => {
+  //   test.fixme(true, 'conflict: BRD {{SECTION}} says <A>; spec says <B>');
+  //   ...
+  // });
+});

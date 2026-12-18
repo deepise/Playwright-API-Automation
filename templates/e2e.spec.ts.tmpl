@@ -1,0 +1,45 @@
+/**
+ * Flow: {{FLOW_NAME}}
+ * Sources: BRD {{BRD_SECTIONS}} (the flow page), plus each step's endpoint page.
+ * Runs as: {{ROLE_TITLE}}.
+ *
+ * File: tests/e2e/{{MODULE}}/{{FLOW}}.spec.ts
+ * One test() per flow, one test.step() per business step. Each step asserts what the BRD says the
+ * user sees after it (not only the status). The flow creates its own data and cleans up after itself.
+ * Shape only: replace every {{...}}.
+ */
+import { test, expect, random, requirement } from '../../fixtures';
+
+const BRD = requirement('BRD {{FLOW_SECTION}}');
+
+test.describe('{{FLOW_NAME}}', { tag: '@{{MODULE}}' }, () => {
+  // test.use({ role: '{{ROLE_KEY}}' });
+
+  test('{{ID}} {{the user can do the whole flow, in plain words}}', { tag: ['@e2e', '@regression', '@destructive'], annotation: BRD }, async ({ api }) => {
+    let id = '';
+
+    await test.step('{{step 1: create}}', async () => {
+      const res = await api.post('{{CREATE_PATH}}', { data: { /* name: `QA ${random.string(8)}` */ } });
+      await expect(res).toHaveStatus(201);
+      id = (await res.json()).data.{{ID_FIELD}};
+    });
+
+    try {
+      await test.step('{{step 2: it is listed / readable}}', async () => {
+        const res = await api.get('{{READ_PATH}}', { pathParams: { {{PARAM}}: id } });
+        await expect(res).toHaveStatus(200);
+        // expect((await res.json()).data.status).toBe('ACTIVE');
+      });
+
+      await test.step('{{step 3: change it}}', async () => {
+        // const etag = (await api.get(...)).headers()['etag'];
+        // const res = await api.patch('{{UPDATE_PATH}}', { pathParams: { {{PARAM}}: id }, headers: { 'If-Match': etag }, data: { ... } });
+        // await expect(res).toHaveStatus(200);
+      });
+    } finally {
+      await test.step('clean up', async () => {
+        // Deactivate / delete what the flow created, when the API offers it.
+      });
+    }
+  });
+});

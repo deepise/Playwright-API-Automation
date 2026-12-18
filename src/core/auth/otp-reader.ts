@@ -16,6 +16,8 @@ export interface OtpReadOptions {
   recipient?: string;
   /** Shown in errors and steps.json. */
   label?: string;
+  /** Read this value (first group) instead of an OTP; see OtpBeginOptions.pattern. */
+  pattern?: RegExp;
 }
 
 export class OtpReader {
@@ -27,7 +29,7 @@ export class OtpReader {
 
   async read<T extends APIResponse>(trigger: () => Promise<T>, o: OtpReadOptions = {}): Promise<{ response: T; code: string }> {
     const label = o.label ?? this.opts.label ?? 'OTP';
-    const capture = await this.provider.begin(label, { recipient: o.recipient ?? this.opts.recipient?.() });
+    const capture = await this.provider.begin(label, { recipient: o.recipient ?? this.opts.recipient?.(), pattern: o.pattern });
     try {
       let response: T;
       explicitOtpCapture.depth++;
@@ -39,12 +41,12 @@ export class OtpReader {
       const status = response.status();
       if (status < 200 || status >= 300) {
         const body = this.secrets.mask(await response.text().catch(() => '')).slice(0, 1500);
-        throw new Error(`${label}: the request that should send the OTP mail answered ${status}, so no code was sent.\n  response: ${body || '(empty)'}`);
+        throw new Error(`${label}: the request that should send the mail answered ${status}, so nothing was sent.\n  response: ${body || '(empty)'}`);
       }
       capture.sent();
       const code = await capture.wait();
       this.secrets.add(code);
-      this.opts.onNote?.(`${label}: OTP received`);
+      this.opts.onNote?.(`${label}: ${o.pattern ? 'mail' : 'OTP'} received`);
       return { response, code };
     } finally {
       capture.release();

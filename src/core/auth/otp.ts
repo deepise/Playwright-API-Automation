@@ -36,6 +36,11 @@ export interface OtpCapture {
 export interface OtpBeginOptions {
   /** Only accept mail addressed to this address (one shared mailbox for several users/roles). */
   recipient?: string;
+  /**
+   * Read another kind of mail than an OTP (e.g. a link): its first group is the value. OTP_REGEX and
+   * OTP_SUBJECT_FILTER are then not applied, so always give a recipient that nothing else uses.
+   */
+  pattern?: RegExp;
 }
 
 export interface OtpProvider {
@@ -189,6 +194,9 @@ function writePending(list: PendingMail[]) {
   else fs.rmSync(PENDING_FILE, { force: true });
 }
 
+/** HTML escapes that occur inside a link. */
+const decodeLinkEntities = (html: string) => html.replace(/&#x3d;|&#61;/gi, '=').replace(/&amp;/gi, '&');
+
 interface MailRef {
   uid: number;
   key: string;
@@ -197,10 +205,10 @@ interface MailRef {
 }
 
 /** The IMAP search used for OTP mails: since yesterday, plus the configured filters. */
-export function otpSearchQuery(s: ImapSettings, recipient?: string): SearchObject {
+export function otpSearchQuery(s: ImapSettings, recipient?: string, anySubject = false): SearchObject {
   const query: SearchObject = { since: new Date(Date.now() - 86_400_000) };
   if (s.OTP_FROM_FILTER) query.from = s.OTP_FROM_FILTER;
-  const subjects = subjectFilters(s);
+  const subjects = anySubject ? [] : subjectFilters(s);
   if (subjects.length === 1) query.subject = subjects[0];
   else if (subjects.length > 1) query.or = subjects.map((subject) => ({ subject }));
   if (recipient) query.to = recipient;
@@ -249,7 +257,7 @@ class ImapOtpProvider implements OtpProvider {
   }
 
   /** Matching mails from yesterday on (IMAP SINCE is day-granular, and timezones vary). */
-  private async listMatching(withSource: boolean, recipient?: string): Promise<{ mails: MailRef[]; client: ImapFlow; done: () => Promise<void> }> {
+  private async listMatching(withSource: boolean, recipient?: string, anySubject = false): Promise<{ mails: MailRef[]; client: ImapFlow; done: () => Promise<void> }> {
     const client = this.client();
     try {
       await client.connect();
@@ -268,7 +276,7 @@ class ImapOtpProvider implements OtpProvider {
       await client.logout().catch(() => undefined);
     };
     try {
-      const query = otpSearchQuery(this.s, recipient);
+      const query = otpSearchQuery(this.s, recipient, anySubject);
       const uids = (await client.search(query, { uid: true })) || [];
       const mails: MailRef[] = [];
       if (uids.length) {
@@ -286,12 +294,12 @@ class ImapOtpProvider implements OtpProvider {
 
   async begin(label: string, opts: OtpBeginOptions = {}): Promise<OtpCapture> {
     const timeoutMs = this.s.OTP_WAIT_TIMEOUT_SECONDS * 1000;
-    const { recipient } = opts;
+    const { recipient, pattern } = opts;
     const releaseLock = await acquireFileLock(AUTH_FLOW_LOCK, 10 * 60_000, Math.max(DEFAULT_STALE_MS, timeoutMs + 120_000));
     let snapshot: Set<string>;
     try {
       await this.settlePending();
-      const { mails, done } = await this.listMatching(false, recipient);
+      const { mails, done } = await this.listMatching(false, recipient, !!pattern);
       await done();
       snapshot = new Set(mails.map((m) => m.key));
     } catch (e) {
@@ -304,7 +312,8 @@ class ImapOtpProvider implements OtpProvider {
     const sentAt = { t: 0 };
     const release = () => {
       // Triggered but never read: the mail may still arrive and must not be taken by the next flow.
-      if (wasSent && !consumedCode) {
+      // (A mail read by pattern goes to an address of its own, so no other flow can take it.)
+      if (wasSent && !consumedCode && !pattern) {
         writePending([...readPending(), { label, sentAt: sentAt.t, recipient }]);
       }
       wasSent = false;
@@ -320,16 +329,18 @@ class ImapOtpProvider implements OtpProvider {
       let lastProblem = 'no new matching mail arrived';
       while (Date.now() < deadline) {
         try {
-          const { mails, client, done } = await this.listMatching(true, recipient);
+          const { mails, client, done } = await this.listMatching(true, recipient, !!pattern);
           try {
             const consumed = readConsumed();
             const fresh = mails.filter((m) => !snapshot.has(m.key) && !consumed[m.key] && m.source).sort((a, b) => a.at - b.at);
             for (const m of fresh) {
               const parsed = await simpleParser(m.source!);
               const text = parsed.text || (typeof parsed.html === 'string' ? parsed.html.replace(/<[^>]+>/g, ' ') : '');
-              const hit = text.match(this.regex) ?? (parsed.subject ?? '').match(this.regex);
+              const hit = pattern
+                ? text.match(pattern) ?? decodeLinkEntities(typeof parsed.html === 'string' ? parsed.html : '').match(pattern)
+                : text.match(this.regex) ?? (parsed.subject ?? '').match(this.regex);
               if (!hit?.[1]) {
-                lastProblem = 'a new matching mail arrived but OTP_REGEX found no code in it';
+                lastProblem = `a new matching mail arrived but ${pattern ? 'the pattern' : 'OTP_REGEX'} found nothing in it`;
                 snapshot.add(m.key);
                 continue;
               }
@@ -348,7 +359,9 @@ class ImapOtpProvider implements OtpProvider {
       }
       throw new Error(
         `OTP for "${label}" not received within ${this.s.OTP_WAIT_TIMEOUT_SECONDS}s (${lastProblem}). ` +
-          `Check OTP_FROM_FILTER / OTP_SUBJECT_FILTER / OTP_REGEX${recipient ? " and the role's <PREFIX>_EMAIL (mail must be addressed to it)" : ''}, and that the request actually sends a mail.`,
+          (pattern
+            ? `Check OTP_FROM_FILTER, that the mailbox accepts mail to ${recipient ?? 'its address'}, and that the request actually sends a mail.`
+            : `Check OTP_FROM_FILTER / OTP_SUBJECT_FILTER / OTP_REGEX${recipient ? " and the role's <PREFIX>_EMAIL (mail must be addressed to it)" : ''}, and that the request actually sends a mail.`),
       );
     };
 

@@ -161,7 +161,7 @@ export const appProfileSchema = z.object({
   sensitiveEndpointsFromSpec: z.object({ status: z.number().int().min(400).max(599), code: z.string().min(1) }).optional(),
   /** Domain wording handed to the generation prompts (glossary, business invariants). Path relative to the profile folder. */
   domainNotesFile: z.string().optional(),
-  /** Domain test-data rules (overrides/extends templates/test-data-template.json). Path relative to the profile folder. */
+  /** Test-data conventions (JSON) read by the generation prompts. Path relative to the profile folder. */
   testDataRulesFile: z.string().optional(),
 });
 

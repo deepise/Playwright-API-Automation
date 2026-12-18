@@ -31,6 +31,7 @@ import { endpointMatches, loadAppProfile, type LoadedProfile } from '../src/core
 import { appProfileSchema, type ModuleDef } from '../src/core/config/app-profile.schema';
 import { modulesForBrdPage, modulesForOperation, type BrdPageRef } from '../src/core/config/module-mapping';
 import { deref, normalizeSpec, type NormalizedOperation } from '../src/core/swagger/openapi';
+import { pathRefs, pathSegments, segmentEq } from '../src/core/brd/path-refs';
 import { assertLocalOnly } from './lib/ci-guard';
 
 assertLocalOnly('map-modules');
@@ -181,24 +182,8 @@ function modulesFromTags(profile: LoadedProfile, ops: NormalizedOperation[]): Mo
 
 // ---------------------------------------------------------------------------- 2. BRD pages by content
 
-const isParam = (s: string) => /^\{.+\}$/.test(s) || s.startsWith(':');
-const segEq = (a: string, b: string) => a.toLowerCase() === b.toLowerCase() || isParam(a) || isParam(b);
-/** Path segments without leading "api" / "v1" so "/identity/me" and "/api/v1/identity/me" compare equal. */
-function segments(p: string): string[] {
-  const s = p.split('?')[0]!.split('/').filter(Boolean);
-  while (s.length && /^(api|v\d+(\.\d+)?)$/i.test(s[0]!)) s.shift();
-  return s;
-}
-
-/** Path-like tokens in markdown ("/api/v1/x/{id}", "/identity/me"), not URLs. */
-function pathRefs(markdown: string): string[] {
-  const body = markdown.replace(/^---[\s\S]*?\n---\n/, '');
-  const out: string[] = [];
-  for (const m of body.matchAll(/(?<![\w.:/])\/[A-Za-z][\w\-.{}:]*(?:\/[\w\-.{}:]+)*/g)) {
-    out.push(m[0].replace(/[.,:;]+$/, ''));
-  }
-  return out;
-}
+const segEq = segmentEq;
+const segments = pathSegments;
 
 interface PageEvidence {
   page: BrdIndexPage;

@@ -10,21 +10,19 @@
  *
  * Allowed in CI (it is execution, not generation). Never prints tokens or credentials.
  */
-import { parseArgs } from 'node:util';
 import { missingRoleEnv } from '../config/env';
 import { getRole, loadAppProfile } from '../src/core/config/app-profile';
 import { getSessionManager } from '../src/core/auth/session-manager';
+import { parseCliArgs } from './lib/cli-args';
 
 async function main() {
-  const { values, positionals } = parseArgs({
-    allowPositionals: true,
-    options: {
-      fresh: { type: 'boolean', default: false },
-      status: { type: 'boolean', default: false },
-      role: { type: 'string', multiple: true, default: [] },
-      'all-roles': { type: 'boolean', default: false },
-    },
-  });
+  // parseCliArgs: also works when PowerShell 5.1 + npm swallow the flags. Role keys may be given as
+  // plain arguments too, so a "--role x" whose flag npm ate still arrives as the positional "x".
+  const { values: v, positionals } = parseCliArgs(
+    { fresh: { type: 'boolean' }, status: { type: 'boolean' }, role: { type: 'string', multiple: true }, 'all-roles': { type: 'boolean' } },
+    50,
+  );
+  const values = { fresh: v.fresh ?? false, status: v.status ?? false, role: v.role ?? [], 'all-roles': v['all-roles'] ?? false };
   const profile = loadAppProfile();
   const sessions = getSessionManager();
 

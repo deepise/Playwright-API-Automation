@@ -10,6 +10,8 @@
   "scripts": {
     "fetch:swagger": "tsx scripts/fetch-swagger.ts",
     "fetch:brd": "tsx scripts/fetch-brd.ts",
+    "sync": "tsx scripts/sync.ts",
+    "stats": "tsx scripts/stats.ts",
     "modules:suggest": "tsx scripts/map-modules.ts suggest",
     "modules:apply": "tsx scripts/map-modules.ts apply",
     "modules:check": "tsx scripts/map-modules.ts check",
@@ -20,6 +22,7 @@
     "test:auth": "playwright test --project=auth --grep-invert @slow",
     "test:ci": "playwright test --grep-invert @slow",
     "test:scheduled": "playwright test --grep \"@scheduled|@slow\"",
+    "triage": "tsx scripts/triage.ts",
     "report:open": "playwright show-report reports/html",
     "config:check": "tsx scripts/config-check.ts",
     "otp:check": "tsx scripts/otp-check.ts",
