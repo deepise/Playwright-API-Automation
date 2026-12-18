@@ -15,7 +15,8 @@ import { parseCliArgs } from './lib/cli-args';
 interface JsonResult { status: TriageInput['status']; error?: { message?: string }; errors?: Array<{ message?: string }>; annotations?: TriageInput['annotations'] }
 interface JsonTest { projectName: string; status: TriageInput['outcome']; annotations: TriageInput['annotations']; results: JsonResult[] }
 interface JsonSpec { title: string; file: string; line: number; tags: string[]; tests: JsonTest[] }
-interface JsonSuite { specs?: JsonSpec[]; suites?: JsonSuite[] }
+/** A file at the top level, then its test.describe blocks. */
+interface JsonSuite { title?: string; specs?: JsonSpec[]; suites?: JsonSuite[] }
 
 function main() {
   const { positionals } = parseCliArgs({}, 1);
@@ -26,7 +27,7 @@ function main() {
 
   const inputs: TriageInput[] = [];
   let noResults = 0;
-  const walk = (s: JsonSuite) => {
+  const walk = (s: JsonSuite, describes: string[]) => {
     for (const spec of s.specs ?? []) {
       for (const t of spec.tests) {
         const last = t.results.at(-1);
@@ -35,6 +36,7 @@ function main() {
         inputs.push({
           title: spec.title,
           location: `${path.relative(ROOT_DIR, path.join(testDir, spec.file)).replace(/\\/g, '/')}:${spec.line}`,
+          describes,
           project: t.projectName,
           status: last?.status ?? 'skipped',
           outcome: t.status,
@@ -44,9 +46,9 @@ function main() {
         });
       }
     }
-    for (const c of s.suites ?? []) walk(c);
+    for (const c of s.suites ?? []) walk(c, [...describes, c.title ?? '']);
   };
-  report.suites.forEach(walk);
+  report.suites.forEach((fileSuite) => walk(fileSuite, []));
   if (inputs.length && noResults === inputs.length) {
     throw new Error(`${path.relative(ROOT_DIR, file)} holds no test results: it was written by a "--list" run (nothing ran). Run the tests, then npm run triage.`);
   }

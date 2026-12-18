@@ -45,7 +45,31 @@ and what they are for (`docs/6-configuration.md`). `test.fixme` conflicts: list 
 section and the spec location, as questions for the BRD owner. A test that skips because data is
 missing that the API could create: say so, it should create the data itself (CLAUDE.md).
 
-## 4. Report (in chat)
+## 4. Jira
+
+Every likely-bug / needs-review failure and every BRD vs spec conflict has a **Jira label** in
+`reports/triage.md` (`apitest-<hash>`). It identifies the problem; the automatic raising
+(`JIRA_AUTO_RAISE`, `npm run jira:raise`) uses the same label, so an issue is never raised twice.
+
+Use the **Atlassian MCP** tools when they are available (otherwise `npm run jira:raise`, which the
+user approves). For each failure you confirmed as a bug or conflict, or that still needs review:
+
+1. Search the project (`JIRA_PROJECT_KEY`, ask the user if you don't know it) with JQL
+   `labels = "<label>" AND resolution = Unresolved`.
+2. Found: add a comment with your finding (bug confirmed / why it needs the API team / test fixed),
+   don't create another issue.
+3. Not found: create one, issue type Bug unless the user says otherwise, labels `api-test-auto`,
+   `<label>`, `verdict-<likely-bug|needs-review|conflict>`, `module-<module>`; summary
+   `[API test] <ID> <Likely bug|Needs review|BRD vs spec conflict>: <what>`, description = the bug
+   report from section 5 below.
+4. Failures you found to be a **test** problem or **environment**: no issue. If the automatic
+   raising already created one, comment why it is not an API bug and suggest closing it; do not
+   close or transition it yourself.
+
+Ask the user before creating issues unless their prompt already asked you to raise them. Never put
+tokens, passwords, OTPs or personal data in an issue.
+
+## 5. Report (in chat)
 
 1. A table: test ID, verdict (bug / test fix / conflict / environment / unclear), one-line reason.
 2. Bug reports, one per bug, ready to paste into a ticket:

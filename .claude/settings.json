@@ -40,7 +40,11 @@
     ],
     "ask": [
       "Bash(npm run modules:apply)",
+      "Bash(npm run jira:raise*)",
+      "Bash(npm run notify*)",
       "PowerShell(npm run modules:apply)",
+      "PowerShell(npm run jira:raise*)",
+      "PowerShell(npm run notify*)",
       "Bash(npm run session:refresh*)",
       "Bash(npm run test*)",
       "Bash(npx playwright test*)",

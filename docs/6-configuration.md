@@ -64,6 +64,35 @@ Prefixes: `SUPER_ADMIN`, `SALES_HEAD`, `SALES_MANAGER`, `SALES_EXECUTIVE`.
 | `CONFLUENCE_EMAIL`, `CONFLUENCE_API_TOKEN` | Confluence Cloud login |
 | `CONFLUENCE_AUTH_TOKEN` | Confluence Data Center/Server only (leave empty on Cloud) |
 
+### Jira: raise issues for failed tests (optional, local and CI)
+
+See [5. Running tests: Jira](5-running-tests-and-reports.md#raising-jira-issues-automatically).
+
+| Variable | Meaning |
+|---|---|
+| `JIRA_AUTO_RAISE` | `off` (default), `dry-run` (print what would be raised) or `on` |
+| `JIRA_PROJECT_KEY` | the project the issues go to, e.g. `QA` |
+| `JIRA_BASE_URL` | e.g. `https://your-site.atlassian.net`. Empty: taken from `CONFLUENCE_BASE_URL` |
+| `JIRA_EMAIL`, `JIRA_API_TOKEN` | leave out: the Confluence login (`CONFLUENCE_EMAIL`, `CONFLUENCE_API_TOKEN`) is used. That account becomes the reporter and must be allowed to create issues. Set them only for a different account. |
+| `JIRA_AUTH_TOKEN` | Jira Data Center/Server only |
+| `JIRA_ISSUE_TYPE` | default `Bug` |
+| `JIRA_RAISE` | which results become issues: `likely-bug,needs-review,conflict` (default: all three) |
+| `JIRA_LABELS` | labels on every issue, default `api-test-auto` |
+| `JIRA_MAX_ISSUES_PER_RUN` | at most this many new issues per run, default `10` |
+| `JIRA_COMMENT_ON_REPEAT` | `true`: a failure that already has an open issue gets a "seen again" comment each run (default `false`) |
+
+### Mail: run summary (optional, local and CI)
+
+See [5. Running tests: mail](5-running-tests-and-reports.md#run-summary-by-mail).
+
+| Variable | Meaning |
+|---|---|
+| `MAIL_NOTIFY` | `off` (default), `raised` (when Jira issues were raised or are open), `failures`, `always` |
+| `MAIL_TO` | recipients, comma-separated. Empty: `CONFLUENCE_EMAIL` |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE` | mail server. Empty host: from `IMAP_HOST` (`imap.x` → `smtp.x`); port 465, secure |
+| `SMTP_USER`, `SMTP_PASSWORD` | Empty: `IMAP_USER`, `IMAP_PASSWORD` (the OTP mailbox's app password) |
+| `MAIL_FROM` | sender. Empty: the SMTP user |
+
 ---
 
 ## The app profile folder: `config/apps/banking/`

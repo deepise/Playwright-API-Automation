@@ -3,7 +3,7 @@
  * Shows which env groups are configured and loads/validates the active app profile.
  * Prints variable NAMES and problems only, never values.
  */
-import { authEnv, confluenceEnv, missingRoleEnv, otpEnv, roleEnvVars, runtimeEnv, swaggerEnv } from '../config/env';
+import { authEnv, confluenceEnv, jiraEnv, mailEnv, missingRoleEnv, otpEnv, roleEnvVars, runtimeEnv, swaggerEnv } from '../config/env';
 import { loadAppProfile } from '../src/core/config/app-profile';
 import { detectCi } from './lib/ci-guard';
 
@@ -26,6 +26,25 @@ for (const [name, load, usedBy] of groups) {
     console.log(`  MISSING  ${name.padEnd(11)} ${usedBy}`);
     console.log(String((e as Error).message).split('\n').slice(1, -1).map((l) => `           ${l}`).join('\n'));
   }
+}
+
+// Jira is optional: report it, never count it as a failure.
+try {
+  const j = jiraEnv();
+  const what = `JIRA_AUTO_RAISE=${j.mode}: raise ${j.raise.join(', ')} (max ${j.maxPerRun} per run)`;
+  if (j.missing.length) console.log(`  ${j.mode === 'on' ? 'MISSING ' : 'optional'} ${'jira'.padEnd(11)} ${what}\n           needs ${j.missing.join('; ')}`);
+  else console.log(`  OK       ${'jira'.padEnd(11)} ${what}; project ${j.projectKey}, issue type ${j.issueType}`);
+} catch (e) {
+  console.log(`  INVALID  ${'jira'.padEnd(11)} ${String((e as Error).message).split('\n').slice(1, -1).join('; ').trim()}`);
+}
+
+try {
+  const m = mailEnv();
+  const what = `MAIL_NOTIFY=${m.when}: run summary to ${m.to.length} recipient(s)`;
+  if (m.missing.length) console.log(`  ${m.when === 'off' ? 'optional' : 'MISSING '} ${'mail'.padEnd(11)} ${what}\n           needs ${m.missing.join('; ')}`);
+  else console.log(`  OK       ${'mail'.padEnd(11)} ${what} via ${m.smtp.host}:${m.smtp.port} (check: npm run notify -- --test)`);
+} catch (e) {
+  console.log(`  INVALID  ${'mail'.padEnd(11)} ${String((e as Error).message).split('\n').slice(1, -1).join('; ').trim()}`);
 }
 
 console.log('\nApp profile:');

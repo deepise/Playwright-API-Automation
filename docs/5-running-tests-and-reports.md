@@ -11,7 +11,7 @@
 | `npm run test:scheduled` | the `@scheduled` and `@slow` tests (e.g. AUTH-API-027, which waits ~11 minutes) |
 | `npx playwright test tests/api/users` | one module's API tests |
 | `npx playwright test tests/api/users tests/e2e/users` | one module, API and E2E |
-| `npx playwright test --grep USERS-API-001` | one test, by ID |
+| `npx playwright test --grep USERS-API-001` | one test, by ID (not for a step of a group that runs in order: run the group, see the triage section) |
 | `npx playwright test --grep @smoke` | by tag (`@smoke`, `@security`, `@negative`, `@users`, ...) |
 | `npx playwright test --list` | list the tests without running them |
 
@@ -79,6 +79,15 @@ work in PowerShell and Git Bash). For example: re-run just that test, re-run its
 again, check the mailbox, check for spec changes (`npm run sync`), or `/triage-failures <ID>` in
 Claude Code.
 
+Some tests are steps of a group that runs in order (`test.describe.configure({ mode: 'serial' })`):
+an earlier step creates the data the later ones use. Such a test cannot be re-run alone (with
+`--grep <ID>` its set-up steps do not run, and it fails for that reason). For those, **Run:**
+re-runs the whole group, and **Do:** says so:
+
+```
+npx playwright test tests/api/sales-targets/reassignment-and-payment.spec.ts --grep "Reassigning within a downline"
+```
+
 The verdicts are rules of thumb, worked out from the error and the test's BRD reference. For a
 **second opinion**, type `/triage-failures` in Claude Code. Claude reads each failed test, the
 spec and the BRD, and decides for each failure: API bug, out-of-date test, BRD vs spec conflict,
@@ -89,6 +98,117 @@ a check just to make a test pass).
 
 ---
 
+## Raising Jira issues automatically
+
+The framework can turn the triage into Jira issues, after any run: one test, a module, the whole
+suite, on your PC or in CI.
+
+| Triage result | Raised in Jira? |
+|---|---|
+| **LIKELY BUG** | yes |
+| **NEEDS REVIEW** | yes (the issue says the verdict still needs checking) |
+| BRD vs spec conflict (`test.fixme('conflict: ...')`, "Ask the BRD owner / API team") | yes |
+| **NOT A BUG** (rate limit, environment, OTP mail, session, test data, test code) | no |
+| flaky (passed on retry), other skips | no |
+
+**Turn it on** in `.env` (or as CI secrets):
+
+```
+JIRA_AUTO_RAISE=on          # off (default) | dry-run | on
+JIRA_PROJECT_KEY=QA         # your project's key
+```
+
+The Jira site and login default to your Confluence ones (`CONFLUENCE_BASE_URL`,
+`CONFLUENCE_EMAIL`, `CONFLUENCE_API_TOKEN`). Set `JIRA_BASE_URL` / `JIRA_EMAIL` / `JIRA_API_TOKEN`
+only if Jira is elsewhere or needs another account. `npm run config:check` shows whether Jira is
+ready, `npm run jira:raise -- --check` tests the login. Try `JIRA_AUTO_RAISE=dry-run` first: it prints what it would raise and creates nothing.
+
+After the triage, the run prints:
+
+```
+=== Jira (on): raised 2, already open 1 ===
+  raised      QA-231     [API test] USERS-API-002 Likely bug: rule not enforced - POST /api/v1/users/departments -> 201
+                         https://your-site.atlassian.net/browse/QA-231
+  open        QA-198     [API test] USERS-API-020 BRD vs spec conflict: BRD 3.5.3.5 says max 40 chars; spec says 50
+```
+
+What each issue holds: verdict and reason, what to do, the BRD section, the request (path, no
+host), status, app code, message and traceId, the test (ID, file, endpoint, re-run command), the
+environment and the run (CI job link in CI), and the error. Passwords, tokens, OTPs, usernames and
+e-mail addresses from `.env` are replaced by `***` first.
+
+**No duplicates.** Each problem has a label, `apitest-<id>`, made from the test ID and the kind
+of failure. If an **open** issue with that label exists, no new one is raised: the run shows
+`open QA-198` (with `JIRA_COMMENT_ON_REPEAT=true` it also comments "seen again"). After the issue
+is closed, a new failure raises a new issue.
+
+**Limits.** At most `JIRA_MAX_ISSUES_PER_RUN` (default 10) new issues per run, so a broken
+environment can't flood the board. A run you stop (Ctrl+C) raises nothing. If Jira is down or a
+setting is wrong, the run says so and carries on: Jira never fails a test run.
+
+**Commands:**
+
+| Command | What |
+|---|---|
+| `npm run jira:raise -- --check` | checks the settings: who you are logged in as (the reporter), the project, the issue type. Creates nothing |
+| `npm run jira:raise -- --dry-run` | what the last run would raise (from `reports/triage.json`) |
+| `npm run jira:raise` | raise them now (e.g. with `JIRA_AUTO_RAISE=off`, after looking at the triage) |
+| `npm run jira:raise -- --max 30` | the same, with a higher cap for this time |
+| `/triage-failures` in Claude Code | Claude checks each failure against the spec and BRD, then raises or comments in Jira through the **Atlassian MCP**, with the same labels (so nothing is raised twice). Needs the Atlassian MCP connected (`/mcp` in Claude Code). |
+
+Why two ways? The automatic raising runs inside the test run (also in CI), where there is no
+Claude, so it talks to Jira directly. The MCP is Claude's own connection to Jira: it is used when
+you ask Claude to look at the failures.
+
+---
+
+## Run summary by mail
+
+After a run, you can get a mail saying which Jira issues were raised, **per module**. This is
+handy when a scheduled CI run happens while you're away.
+
+```
+Subject: [API tests] dev: 2 Jira issue(s) raised, 1 still open (users 3) - 118 passed, 4 failed
+
+Tests: 118 passed, 4 failed, 0 flaky, 1 skipped.
+Jira: 2 raised, 1 already open.
+
+users (3)
+  QA-231  NEW   Likely bug            USERS-API-002  label apitest-086315c14c
+      [API test] USERS-API-002 Likely bug: rule not enforced - POST /api/v1/users/departments -> 201
+      https://your-site.atlassian.net/browse/QA-231
+  QA-198  OPEN  BRD vs spec conflict  USERS-API-020  label apitest-9c2d05a7a8
+  ...
+Failed but not raised (not an API bug): USERS-API-009 (rate limit)
+```
+
+The HTML version shows the same as a table, with links to the issues and to the CI run.
+
+**Turn it on** in `.env` (or as CI secrets): `MAIL_NOTIFY=raised` (`on` means the same). The values are:
+- `raised`: mail only when issues were raised or are still open;
+- `failures`: mail whenever a test failed;
+- `always`: mail after every run;
+- `off`: no mail (the default).
+
+By default:
+- it goes to the **Confluence e-mail** (`CONFLUENCE_EMAIL`), or to `MAIL_TO` if you set it
+  (comma-separated);
+- it is sent through the **OTP mailbox account**: the SMTP server comes from `IMAP_HOST`
+  (`imap.gmail.com` → `smtp.gmail.com`), and the login from `IMAP_USER` / `IMAP_PASSWORD` (the app
+  password). Use `SMTP_*` only for another mail server.
+
+`npm run config:check` shows whether mail is ready.
+
+| Command | What |
+|---|---|
+| `npm run notify -- --test` | send a short test mail, to check the settings |
+| `npm run notify -- --preview` | print the summary of the last run without sending it |
+| `npm run notify` | mail the summary of the last run now |
+
+In CI, the mail and Jira settings must be CI secrets, like the other `.env` values. A mail problem
+is reported and never fails the run.
+
+---
 ## Why are some tests skipped?
 
 A skipped test always says why in the report and in the triage. Common reasons:

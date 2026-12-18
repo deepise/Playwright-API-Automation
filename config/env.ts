@@ -101,6 +101,109 @@ export const confluenceEnv = cached('confluence', () => {
 });
 
 /**
+ * Jira: raise issues for failed tests automatically (triage reporter, `npm run jira:raise`).
+ * JIRA_AUTO_RAISE=off (default) | dry-run (print what would be raised) | on.
+ * Site and credentials fall back to the Confluence ones (same Atlassian site and API token).
+ */
+export const jiraEnv = cached('jira', () => {
+  const e = parseGroup('jira', {
+    JIRA_AUTO_RAISE: z.enum(['off', 'dry-run', 'on']).default('off'),
+    JIRA_BASE_URL: url.optional(),
+    JIRA_EMAIL: z.string().email().optional(),
+    JIRA_API_TOKEN: z.string().optional(),
+    JIRA_AUTH_TOKEN: z.string().optional(),
+    JIRA_PROJECT_KEY: z.string().trim().regex(/^[A-Z][A-Z0-9_]+$/, 'must be a Jira project key, e.g. QA').optional(),
+    JIRA_ISSUE_TYPE: z.string().trim().default('Bug'),
+    /** Which triage results become issues: likely-bug, needs-review, conflict. */
+    JIRA_RAISE: z.string().trim().default('likely-bug,needs-review,conflict'),
+    JIRA_LABELS: z.string().trim().default('api-test-auto'),
+    JIRA_MAX_ISSUES_PER_RUN: int(10),
+    /** An open issue already exists for the same failure: add a "seen again" comment (else just report its key). */
+    JIRA_COMMENT_ON_REPEAT: bool(false),
+  });
+  const confluenceSite = process.env.CONFLUENCE_BASE_URL?.trim().replace(/\/wiki\/?$/, '').replace(/\/+$/, '');
+  // A pasted board / issue / project link works too: on Atlassian Cloud only the site root counts.
+  const siteRoot = (u?: string) => {
+    if (!u) return undefined;
+    try {
+      const p = new URL(u);
+      return p.hostname.endsWith('.atlassian.net') ? p.origin : u.replace(/[?#].*$/, '').replace(/\/+$/, '');
+    } catch {
+      return u;
+    }
+  };
+  const baseUrl = siteRoot(e.JIRA_BASE_URL ?? (confluenceSite || undefined));
+  const email = e.JIRA_EMAIL ?? (process.env.CONFLUENCE_EMAIL?.trim() || undefined);
+  const apiToken = e.JIRA_API_TOKEN ?? (process.env.CONFLUENCE_API_TOKEN?.trim() || undefined);
+  const raise = e.JIRA_RAISE.split(',').map((s) => s.trim()).filter(Boolean);
+  const bad = raise.filter((r) => !['likely-bug', 'needs-review', 'conflict'].includes(r));
+  const missing = [
+    !baseUrl && 'JIRA_BASE_URL (or CONFLUENCE_BASE_URL)',
+    !e.JIRA_PROJECT_KEY && 'JIRA_PROJECT_KEY',
+    !(email && apiToken) && !e.JIRA_AUTH_TOKEN && 'JIRA_EMAIL + JIRA_API_TOKEN (or the CONFLUENCE_ ones), or JIRA_AUTH_TOKEN',
+    bad.length && `JIRA_RAISE: unknown value(s) ${bad.join(', ')} (use likely-bug, needs-review, conflict)`,
+  ].filter(Boolean) as string[];
+  return {
+    mode: e.JIRA_AUTO_RAISE,
+    /** Problems that stop raising; [] = ready. Names variables, never values. */
+    missing,
+    baseUrl: baseUrl ?? '',
+    projectKey: e.JIRA_PROJECT_KEY ?? '',
+    issueType: e.JIRA_ISSUE_TYPE,
+    raise,
+    labels: e.JIRA_LABELS.split(',').map((s) => s.trim().replace(/\s+/g, '-')).filter(Boolean),
+    maxPerRun: e.JIRA_MAX_ISSUES_PER_RUN,
+    commentOnRepeat: e.JIRA_COMMENT_ON_REPEAT,
+    authHeader: email && apiToken
+      ? `Basic ${Buffer.from(`${email}:${apiToken}`).toString('base64')}`
+      : e.JIRA_AUTH_TOKEN ? `Bearer ${e.JIRA_AUTH_TOKEN}` : '',
+  };
+});
+
+/**
+ * Mail summary after a test run (which Jira issues were raised, per module).
+ * MAIL_NOTIFY=off (default) | raised (only when Jira issues were raised or are still open) |
+ * failures (any failed test) | always. Defaults: to the Confluence e-mail, sent through the OTP
+ * mailbox account (SMTP host derived from IMAP_HOST, same user and app password).
+ */
+export const mailEnv = cached('mail', () => {
+  const e = parseGroup('mail', {
+    // "on" is accepted as "raised" (the natural guess).
+    MAIL_NOTIFY: z
+      .enum(['off', 'on', 'raised', 'failures', 'always'], { message: 'must be off, raised (or on), failures or always' })
+      .default('off')
+      .transform((v) => (v === 'on' ? 'raised' : v)),
+    MAIL_TO: z.string().trim().optional(),
+    MAIL_FROM: z.string().trim().optional(),
+    SMTP_HOST: z.string().trim().optional(),
+    SMTP_PORT: int(465),
+    SMTP_SECURE: bool(true),
+    SMTP_USER: z.string().trim().optional(),
+    SMTP_PASSWORD: z.string().optional(),
+  });
+  const imapHost = process.env.IMAP_HOST?.trim();
+  const host = e.SMTP_HOST ?? (imapHost && /^imap\./i.test(imapHost) ? imapHost.replace(/^imap\./i, 'smtp.') : undefined);
+  const user = e.SMTP_USER ?? (process.env.IMAP_USER?.trim() || undefined);
+  const password = e.SMTP_PASSWORD ?? (process.env.IMAP_PASSWORD || undefined);
+  const to = (e.MAIL_TO ?? process.env.CONFLUENCE_EMAIL ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  const badTo = to.filter((a) => !z.string().email().safeParse(a).success);
+  const missing = [
+    !to.length && 'MAIL_TO (or CONFLUENCE_EMAIL)',
+    badTo.length && `MAIL_TO: not an e-mail address: ${badTo.length} entr${badTo.length === 1 ? 'y' : 'ies'}`,
+    !host && 'SMTP_HOST (or an IMAP_HOST starting with "imap.")',
+    !user && 'SMTP_USER (or IMAP_USER)',
+    !password && 'SMTP_PASSWORD (or IMAP_PASSWORD)',
+  ].filter(Boolean) as string[];
+  return {
+    when: e.MAIL_NOTIFY,
+    missing,
+    to,
+    from: e.MAIL_FROM ?? user ?? '',
+    smtp: { host: host ?? '', port: e.SMTP_PORT, secure: e.SMTP_SECURE, user: user ?? '', password: password ?? '' },
+  };
+});
+
+/**
  * Session cache settings. The auth ENDPOINTS are not configured here: they live in the app's
  * login / step-up flows (config/apps/<profile>/auth.flows.ts, named in app profile › auth), which
  * the session manager runs to obtain tokens. Credentials are per role: see roleCredentials().

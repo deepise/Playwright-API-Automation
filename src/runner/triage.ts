@@ -4,6 +4,7 @@
  * annotations; used by the triage reporter (after every run) and by `npm run triage` (from
  * reports/results.json). Generic: nothing here knows the app under test.
  */
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -11,6 +12,8 @@ export interface TriageInput {
   title: string;
   /** file:line, relative to the project root. */
   location: string;
+  /** Titles of the enclosing test.describe blocks, outermost first (not the file). */
+  describes?: string[];
   project: string;
   status: 'passed' | 'failed' | 'timedOut' | 'skipped' | 'interrupted';
   /** Playwright's outcome: flaky = failed first, passed on retry. */
@@ -48,6 +51,8 @@ export interface TriageItem {
   test: TriageInput;
   failure?: FailureTriage;
   skip?: SkipTriage;
+  /** Stable id of this problem (test + category), used as the Jira label `apitest-<hash>`. Failures and conflicts only. */
+  fingerprint?: string;
 }
 
 export interface TriageReport {
@@ -79,15 +84,59 @@ function parseExchange(msg: string): Pick<FailureTriage, 'request' | 'response'>
 const requirementsOf = (t: TriageInput) =>
   t.annotations.filter((a) => a.type === 'requirement' && a.description).map((a) => a.description!);
 
+const ROOT = path.resolve(__dirname, '..', '..');
+const sources = new Map<string, string | undefined>();
+const sourceOf = (file: string) => {
+  if (!sources.has(file)) {
+    try {
+      sources.set(file, fs.readFileSync(path.resolve(ROOT, file), 'utf8'));
+    } catch {
+      sources.set(file, undefined);
+    }
+  }
+  return sources.get(file);
+};
+const SERIAL = /\bdescribe\.configure\(\s*\{[^}]*\bmode\s*:\s*['"`]serial['"`]/;
+/** The code of a block up to its first test or nested group: where its describe.configure goes. */
+const head = (code: string) => {
+  const end = code.search(/\btest(?:\.(?:only|skip|fixme|fail|slow))?\s*\(|\b(?:test\.)?describe(?:\.(?:only|skip|fixme|serial|parallel))?\s*\(/);
+  return end < 0 ? code : code.slice(0, end);
+};
+
+/**
+ * Where a test runs in order with others (describe.configure({ mode: 'serial' })): its steps share
+ * state, so the test cannot be re-run alone. Returns the outermost serial group, '' for a serial
+ * file, undefined when the test runs on its own. Read from the spec file, so a heuristic.
+ */
+export function serialGroup(t: Pick<TriageInput, 'location' | 'describes'>): string | undefined {
+  const code = sourceOf(t.location.replace(/:\d+$/, ''));
+  if (!code) return undefined;
+  if (SERIAL.test(head(code))) return '';
+  const blocks = [...code.matchAll(/\b(?:test\.)?describe(?:\.(?:serial|parallel|only))?\s*\(\s*(['"`])((?:\\.|(?!\1)[^\\])*)\1/g)];
+  for (const title of t.describes ?? []) {
+    const block = blocks.find((m) => m[2]!.replace(/\\(.)/g, '$1') === title);
+    if (!block) continue;
+    if (/describe\.serial\s*\(/.test(block[0]) || SERIAL.test(head(code.slice(block.index! + block[0].length)))) return title;
+  }
+  return undefined;
+}
+
+/** Re-runs a serial group: its file, filtered on the group's title (a regex for --grep). */
+function groupCommand(file: string, group: string) {
+  if (!group || /["$`]/.test(group)) return `npx playwright test ${file}`;
+  return `npx playwright test ${file} --grep "${group.replace(/[.*+?^{}()|[\]\\/]/g, '\\$&')}"`;
+}
+
 /** Ready-to-run commands for one test: re-run it, its module, refresh sessions, ... (both shells). */
-export function commandsFor(t: Pick<TriageInput, 'title' | 'location'>) {
+export function commandsFor(t: Pick<TriageInput, 'title' | 'location' | 'describes'>) {
   const id = t.title.match(TEST_ID)?.[1];
   const file = t.location.replace(/:\d+$/, '');
   const parts = file.split('/'); // tests/<api|e2e>/<module>/<file>
   const module = parts[0] === 'tests' && parts.length > 3 ? parts[2] : undefined;
   const moduleDirs = module ? `tests/api/${module} tests/e2e/${module}` : file;
+  const group = serialGroup(t);
   return {
-    test: id ? `npx playwright test --grep "${id}\\b"` : `npx playwright test ${t.location}`,
+    test: group !== undefined ? groupCommand(file, group) : id ? `npx playwright test --grep "${id}\\b"` : `npx playwright test ${t.location}`,
     module: `npx playwright test ${moduleDirs}`,
     moduleFewWorkers: `npx playwright test ${moduleDirs} --workers=2`,
     freshSession: 'npm run session:refresh -- --fresh --all-roles',
@@ -106,8 +155,10 @@ export function classifyFailure(t: TriageInput): FailureTriage {
   const requirements = requirementsOf(t);
   const hasBrd = requirements.length > 0;
   const c = commandsFor(t);
+  const group = serialGroup(t);
+  const inOrder = group === undefined ? '' : ` It is a step of ${group ? `the group "${group}"` : 'this file'}, whose tests run in order and share data: re-run ${group ? 'the whole group' : 'the whole file'} (Run), never the test alone, or the steps before it that create its data do not run.`;
   const make = (verdict: Verdict, category: string, reason: string, action: string, commands: string[]): FailureTriage =>
-    ({ verdict, category, reason, action, commands, ...ex, requirements });
+    ({ verdict, category, reason, action: commands.includes(c.test) ? action + inOrder : action, commands, ...ex, requirements });
   const got = ex.response?.status ?? Number(msg.match(/expected status [^\n]*?, got (\d{3})/)?.[1] ?? NaN);
   const wantText = msg.match(/expected status (?:not )?([\d or]+), got/)?.[1];
   const want = wantText ? wantText.split(' or ').map(Number) : [];
@@ -183,10 +234,18 @@ export function classifyFailure(t: TriageInput): FailureTriage {
       ? make('needs-review', 'response shape', 'The test read a field that was not in the response.', 'The response shape changed (field renamed or missing). A spec change means updating the test; no spec change means the API dropped a documented field (bug).', [c.sync, c.claude])
       : make('not-a-bug', 'test code', `The test code itself failed: ${first(msg.split('\n')[0]!)}`, 'Fix the test, check it, re-run.', [c.verify, c.test]);
   }
-  if (/Expected:|Received:|toBe|toEqual|toMatch|toContain|toHaveProperty/.test(msg)) {
+  // Any Playwright/Jest value matcher: "expect(received).toX(expected)" plus "Expected ...:" / "Received ...:" lines.
+  if (/expect\(received\)|^\s*(Expected|Received)[\w ]*:/m.test(msg)) {
+    const lines = msg.split('\n').map((l) => l.trim());
+    const matcher = msg.match(/expect\(received\)\.(?:not\.)?(\w+)/)?.[1];
+    const pick = (w: string) => lines.find((l) => new RegExp(`^${w}[\\w ]*:`).test(l));
+    const diff = [pick('Expected'), pick('Received')].filter(Boolean).join(', ');
+    const what = `${matcher ? `${matcher}: ` : ''}${first(diff || lines[0]!, 160)}`;
+    const empty = /Received (length: 0|array:\s*\[\])/.test(msg);
+    const hint = empty ? ' The API returned an empty list where the test expected a result: a list filter or search does not find the record.' : '';
     return hasBrd
-      ? make('likely-bug', 'business outcome', `The API answered, but a value differs from what the BRD describes: ${first(msg.split('\n').find((l) => /Expected|Received/.test(l)) ?? msg.split('\n')[0]!)}`, 'Check the BRD section. BRD still says so: report a bug; BRD changed: update the test.', [c.claude])
-      : make('needs-review', 'business outcome', 'A value in the response differs from what the test expected (no BRD reference on the test).', 'Find the rule (spec, BRD, API team) before calling it a bug.', [c.claude]);
+      ? make('likely-bug', 'business outcome', `The API answered, but the result differs from what the BRD describes (${what}).${hint}`, 'Re-run the test once (timing?). Still failing: check the BRD section. BRD still says so: report a bug; BRD changed: update the test.', [c.test, c.claude])
+      : make('needs-review', 'business outcome', `A value in the response differs from what the test expected (${what}). The test has no BRD reference.${hint}`, 'Find the rule (spec, BRD, API team) before calling it a bug.', [c.test, c.claude]);
   }
   if (t.status === 'timedOut') {
     return make('needs-review', 'timeout', 'The test ran out of time.', 'Re-run it alone; if it repeats, open the report to see which step hangs.', [c.test, c.report]);
@@ -194,10 +253,10 @@ export function classifyFailure(t: TriageInput): FailureTriage {
   return make('needs-review', 'other', first(msg.split('\n')[0] || 'failed without a message'), 'Open the HTML report for the full error and trace.', [c.report, c.claude]);
 }
 
-/** Re-run command for a group of tests: by IDs when they have them, else their files. */
-export function rerunCommand(tests: Array<Pick<TriageInput, 'title' | 'location'>>): string {
+/** Re-run command for a group of tests: by IDs when they have them, else their files (also when one runs in order with others). */
+export function rerunCommand(tests: Array<Pick<TriageInput, 'title' | 'location' | 'describes'>>): string {
   const ids = tests.map((t) => t.title.match(TEST_ID)?.[1]);
-  if (ids.every(Boolean) && ids.length <= 12) return `npx playwright test --grep "${ids.length > 1 ? `(${ids.join('|')})` : ids[0]}\\b"`;
+  if (ids.every(Boolean) && ids.length <= 12 && tests.every((t) => serialGroup(t) === undefined)) return `npx playwright test --grep "${ids.length > 1 ? `(${ids.join('|')})` : ids[0]}\\b"`;
   return `npx playwright test ${[...new Set(tests.map((t) => t.location.replace(/:\d+$/, '')))].slice(0, 12).join(' ')}`;
 }
 
@@ -228,12 +287,24 @@ export function classifySkip(t: TriageInput, setupFailed: boolean): SkipTriage {
   return { kind: 'skip', reason: why || 'Skipped without a reason.', action: why ? 'The test skips itself for the reason above: see the test for what it needs.' : 'Give the skip a reason, or remove it.', commands: [] };
 }
 
+/** `apitest-` + 10 hex chars of (test ID, or file without line) + category. Same problem = same label. */
+export function fingerprintOf(t: Pick<TriageInput, 'title' | 'location'>, category: string): string {
+  const key = t.title.match(TEST_ID)?.[1] ?? t.location.replace(/:\d+$/, '');
+  return `apitest-${createHash('sha1').update(`${key}|${category}`).digest('hex').slice(0, 10)}`;
+}
+
 export function triage(tests: TriageInput[]): TriageReport {
   const setupFailed = tests.some((t) => t.project === 'session-setup' && t.outcome === 'unexpected');
   const idOf = (t: TriageInput) => t.title.match(TEST_ID)?.[1];
-  const failed = tests.filter((t) => t.outcome === 'unexpected').map((t) => ({ id: idOf(t), test: t, failure: classifyFailure(t) }));
+  const failed = tests.filter((t) => t.outcome === 'unexpected').map((t) => {
+    const failure = classifyFailure(t);
+    return { id: idOf(t), test: t, failure, fingerprint: fingerprintOf(t, failure.category) };
+  });
   const flaky = tests.filter((t) => t.outcome === 'flaky').map((t) => ({ id: idOf(t), test: t, failure: classifyFailure(t) }));
-  const skipped = tests.filter((t) => t.outcome === 'skipped').map((t) => ({ id: idOf(t), test: t, skip: classifySkip(t, setupFailed) }));
+  const skipped = tests.filter((t) => t.outcome === 'skipped').map((t) => {
+    const skip = classifySkip(t, setupFailed);
+    return { id: idOf(t), test: t, skip, ...(skip.kind === 'fixme' ? { fingerprint: fingerprintOf(t, 'conflict') } : {}) };
+  });
   const order: Record<Verdict, number> = { 'likely-bug': 0, 'needs-review': 1, 'not-a-bug': 2 };
   failed.sort((a, b) => order[a.failure.verdict] - order[b.failure.verdict]);
   return {
@@ -306,6 +377,7 @@ export function renderMarkdown(r: TriageReport): string {
       o.push(`- File: \`${i.test.location}\` (project ${i.test.project})`, `- Category: ${f.category}`, `- Why: ${f.reason}`, `- Do: ${f.action}`);
       if (f.commands.length) o.push('- Run:', ...f.commands.map((x) => `  - \`${x}\``));
       if (f.requirements.length) o.push(`- BRD: ${f.requirements.join(', ')}`);
+      if (f.verdict !== 'not-a-bug' && i.fingerprint) o.push(`- Jira label: \`${i.fingerprint}\``);
       o.push('');
       if (f.verdict === 'likely-bug') {
         o.push('Bug report (copy):', '', '```');
@@ -330,7 +402,7 @@ export function renderMarkdown(r: TriageReport): string {
       o.push(`### ${g.tests.length} x ${g.skip.kind === 'fixme' ? 'fixme: ' : ''}${g.skip.reason}`, '', `**Do:** ${g.skip.action}`, '');
       const cmds = groupCommands(g);
       if (cmds.length) o.push('**Run:**', '', ...cmds.map((x) => `- \`${x}\``), '');
-      for (const t of g.tests) o.push(`- ${name(t)} (\`${t.test.location}\`)`);
+      for (const t of g.tests) o.push(`- ${name(t)} (\`${t.test.location}\`)${t.fingerprint ? `, Jira label \`${t.fingerprint}\`` : ''}`);
       o.push('');
     }
   }

@@ -120,6 +120,30 @@ writes `reports/triage.md` / `triage.json`. `scripts/triage.ts` does the same fr
 `reports/results.json`. A new failure pattern: add a rule in `classifyFailure`, before the generic
 fallbacks.
 
+## Jira raising (`src/runner/jira-raise.ts`, `src/core/jira/client.ts`)
+
+`triage()` gives each failure and each `fixme` a fingerprint: `apitest-` + sha1(test ID or file,
+category) cut to 10 characters. `candidates()` picks the failures whose verdict is in `JIRA_RAISE`
+and the conflict fixmes, ordered likely bug, conflict, needs review. For each one, `raiseToJira()`
+searches for an unresolved issue with that label (`/rest/api/3/search/jql`, or
+`/rest/api/2/search` on Data Center). If one exists, it reports it (or comments on it). If not,
+it creates an issue (REST v2, wiki markup), at most `JIRA_MAX_ISSUES_PER_RUN` per run.
+`redact()` blanks the values of secret-looking env vars (`*PASSWORD*`, `*TOKEN*`, `*USERNAME*`,
+`*_EMAIL`, ...), JWTs and Bearer/Basic values, and the password/OTP/token fields of JSON bodies.
+`raiseToJira()` never throws. The triage reporter awaits it in `onEnd` (not for interrupted runs);
+`scripts/jira-raise.ts` runs it from `reports/triage.json`. Results go to `reports/jira.json`.
+
+## Run summary mail (`src/runner/notify-mail.ts`)
+
+After `raiseToJira()`, the triage reporter calls `notifyRun(report, { mode, results })`.
+`shouldSend()` applies `MAIL_NOTIFY`: `raised` = any raised / open / would-raise result,
+`failures` = also any failed test, `always`. `buildRunMail()` groups the Jira results by module
+(taken from the test's folder) and renders a subject, plain text and HTML (escaped). The mail goes
+out through nodemailer. `mailEnv()` falls back to `CONFLUENCE_EMAIL` for the recipient, to
+`smtp.<IMAP_HOST minus imap.>` for the server, and to `IMAP_USER` / `IMAP_PASSWORD` for the login.
+It never throws into the run. `scripts/notify.ts`: `--test`, `--preview`, or re-send from
+`reports/triage.json` + `reports/jira.json` (only if `jira.json` is from the same run).
+
 ## `sync` (`scripts/sync.ts`)
 
 Runs `fetch-swagger.ts` and `fetch-brd.ts` as child processes (skipped with `--offline`), then per
