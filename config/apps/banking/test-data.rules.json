@@ -1,22 +1,38 @@
 {
-  "$comment": "Domain-specific test-data rules for the banking profile. Extends templates/test-data-template.json (Phase 4). Field matching is by name pattern.",
+  "$comment": "Test-data conventions for this app, read by Claude when generating tests (prompts/generate.md). Field rules match by name pattern (* = any). Values are TypeScript snippets using the random helper from the fixtures file. Always also respect the field's own constraints in the endpoint brief (pattern, min/max length, enum).",
+  "marker": { "namePrefix": "QA ", "codePrefix": "QA_" },
   "fields": {
-    "amount": {
-      "match": ["amount", "*Amount"],
-      "encoding": "minor-units-integer",
-      "valid": { "min": 1, "max": 100000 },
-      "boundaries": [0, 1, 100000, 100001],
-      "invalid": ["-1", "10.5", "\"abc\"", "null"]
+    "code": {
+      "match": ["*Code", "code"],
+      "valid": "`QA_${random.string(8).toUpperCase()}`",
+      "note": "Codes are often upper-case and immutable: check the pattern in the brief and trim to its max length."
     },
-    "currency": {
-      "match": ["currency", "*Currency"],
-      "valid": ["USD"],
-      "invalid": ["\"XXX\"", "\"usd\"", "\"\""]
+    "name": {
+      "match": ["name", "*Name", "title"],
+      "valid": "`QA ${random.string(8)}`"
     },
-    "accountNumber": {
-      "match": ["accountNumber", "*AccountNumber"],
-      "sensitive": true,
-      "source": "seeded-pool"
+    "description": {
+      "match": ["description", "*Description", "notes", "comment"],
+      "valid": "'Created by an automated API test'"
+    },
+    "email": {
+      "match": ["email", "*Email"],
+      "valid": "random.email('qa')",
+      "note": "example.test domain: never a real mailbox. Only a user who must become ACTIVE gets an address in the test mailbox: mail.address()."
+    },
+    "phone": {
+      "match": ["phone", "*Phone", "mobile*"],
+      "valid": "`+4479${random.digits(8)}`",
+      "note": "(assumption) Check the pattern in the brief; adjust the format to it."
+    },
+    "id": {
+      "match": ["*Id", "id"],
+      "unknown": "random.uuid()",
+      "note": "For not-found cases send a random UUID (when the field is format=uuid). For valid ids, create the resource in the test or read one from a list endpoint."
+    },
+    "idempotencyKey": {
+      "match": ["Idempotency-Key"],
+      "valid": "random.uuid()"
     }
   }
 }
