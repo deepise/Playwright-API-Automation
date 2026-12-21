@@ -36,7 +36,11 @@ import { OtpReader } from '../core/auth/otp-reader';
 import { getSessionManager, roleUser, type StoredToken } from '../core/auth/session-manager';
 import { ApiClient, type StepLog } from '../core/http/api-client';
 import { Secrets, setActiveSecrets } from '../core/http/secrets';
+import { getLogger } from '../core/log/logger';
 import { apiMatchers } from './matchers';
+import path from 'node:path';
+
+const testLog = getLogger('Test');
 
 export { random } from '../core/util/random';
 export type { RoleUser } from '../core/auth/flows';
@@ -90,12 +94,23 @@ export const test = base.extend<Options & Fixtures>({
       sessions.onMintStep = log;
       setActiveSecrets(secrets);
       const run = () => use({ def, secrets, log, requireLogin });
+      const where = `${path.relative(testInfo.project.testDir, testInfo.file).replace(/\\/g, '/')}:${testInfo.line}`;
+      const name = `${testInfo.titlePath.slice(1).join(' > ')}`;
+      const started = Date.now();
+      testLog.info(`START ${name} [project ${testInfo.project.name}, role ${def.key}${testInfo.retry ? `, retry ${testInfo.retry}` : ''}] (${where})`);
       try {
         if (testInfo.project.name === AUTH_PROJECT) await withAuthFlowLock(run);
         else await run();
       } finally {
         sessions.onMintStep = undefined;
         setActiveSecrets(undefined);
+        const ms = Date.now() - started;
+        const status = testInfo.status ?? 'unknown';
+        const end = `END ${status.toUpperCase()} ${name} (${ms} ms, ${logs.length} request(s))`;
+        if (status === 'passed') testLog.info(end);
+        else if (status === 'skipped') testLog.warn(`${end}${testInfo.annotations.filter((a) => a.type === 'skip' && a.description).map((a) => `: ${a.description}`).join('')}`);
+        else if (status === testInfo.expectedStatus) testLog.info(`${end} (expected)`);
+        else testLog.error(`${end}\n${secrets.mask(testInfo.error?.stack ?? testInfo.error?.message ?? 'no error message')}`);
         if (logs.length) await testInfo.attach('steps.json', { body: JSON.stringify(logs, null, 2), contentType: 'application/json' });
       }
     },

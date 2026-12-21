@@ -25,6 +25,9 @@ import path from 'node:path';
 import { ImapFlow, type SearchObject } from 'imapflow';
 import { simpleParser } from 'mailparser';
 import { ROOT_DIR, otpEnv, type ImapSettings } from '../../../config/env';
+import { getLogger } from '../log/logger';
+
+const log = getLogger('OtpProvider');
 
 export interface OtpCapture {
   wait(): Promise<string>;
@@ -314,6 +317,7 @@ class ImapOtpProvider implements OtpProvider {
       // Triggered but never read: the mail may still arrive and must not be taken by the next flow.
       // (A mail read by pattern goes to an address of its own, so no other flow can take it.)
       if (wasSent && !consumedCode && !pattern) {
+        log.warn(`${label}: OTP mail triggered but never read; recorded as pending so the next flow sets it aside`);
         writePending([...readPending(), { label, sentAt: sentAt.t, recipient }]);
       }
       wasSent = false;
@@ -340,6 +344,7 @@ class ImapOtpProvider implements OtpProvider {
                 ? text.match(pattern) ?? decodeLinkEntities(typeof parsed.html === 'string' ? parsed.html : '').match(pattern)
                 : text.match(this.regex) ?? (parsed.subject ?? '').match(this.regex);
               if (!hit?.[1]) {
+                log.warn(`${label}: a new matching mail arrived but ${pattern ? 'the pattern' : 'OTP_REGEX'} found nothing in it (subject: ${parsed.subject ?? '(none)'})`);
                 lastProblem = `a new matching mail arrived but ${pattern ? 'the pattern' : 'OTP_REGEX'} found nothing in it`;
                 snapshot.add(m.key);
                 continue;
@@ -354,6 +359,7 @@ class ImapOtpProvider implements OtpProvider {
           }
         } catch (e) {
           lastProblem = `IMAP error: ${(e as Error).message}`;
+          log.warn(`${label}: ${lastProblem} (will poll again)`);
         }
         await sleep(this.s.OTP_POLL_INTERVAL_SECONDS * 1000);
       }
@@ -376,6 +382,7 @@ class ImapOtpProvider implements OtpProvider {
   private async settlePending(): Promise<void> {
     const pending = readPending();
     if (!pending.length) return;
+    log.info(`settling ${pending.length} pending OTP mail(s) from earlier flows: ${pending.map((p) => p.label).join(', ')}`);
     const timeoutMs = this.s.OTP_WAIT_TIMEOUT_SECONDS * 1000;
     for (const p of pending) {
       const deadline = p.sentAt + timeoutMs;
@@ -387,9 +394,13 @@ class ImapOtpProvider implements OtpProvider {
         if (stray.length) {
           // That trigger's mail (ours is not sent yet, so it cannot be ours): set it aside.
           markConsumed(stray[0]!.key);
+          log.debug(`${p.label}: its late mail arrived and was set aside`);
           break;
         }
-        if (Date.now() >= deadline) break; // never arrived (filters do not match it, or it was not sent)
+        if (Date.now() >= deadline) {
+          log.debug(`${p.label}: its mail never arrived before its deadline`);
+          break;
+        } // never arrived (filters do not match it, or it was not sent)
         await sleep(this.s.OTP_POLL_INTERVAL_SECONDS * 1000);
       }
     }

@@ -209,6 +209,46 @@ In CI, the mail and Jira settings must be CI secrets, like the other `.env` valu
 is reported and never fails the run.
 
 ---
+
+## Execution log (for debugging)
+
+Every run writes a detailed log to the `logs/` folder at the project root:
+
+| Where | File |
+|---|---|
+| Your computer | `logs/Execution-<dd-MM-yyyy>.log`. One file per day: every run of that day is added to it, and the next day starts a new file. |
+| CI | A new file for every run: `logs/Execution-<dd-MM-yyyy>_run-<CI run id>.log`. Keep `logs/` as a build artifact to read it later. |
+
+Each line looks like this:
+
+```
+21-12-2026 14:05 [worker-2] INFO  ApiClient : POST https://.../api/v1/approvals -> 201 (184 ms) [role sales-head, auth session] (api-client.ts:174)
+```
+
+`date [thread] LEVEL class : message (file:line)`. The thread is the Playwright worker
+(`worker-0`, `worker-1`, ...) or `main` (the runner itself, Jira and mail).
+
+What gets logged:
+
+| Class | What |
+|---|---|
+| `Run` | run start (tests, projects, workers, env) and end (passed / failed / skipped, duration), runner errors |
+| `Test` | `START` and `END` of every test with its file:line, role and duration; a failure with its error |
+| `ApiClient` | every request: method, URL, status, time, role; at DEBUG also the headers and bodies; retries after an expired session |
+| `SessionManager` | login and step-up as a role, reused sessions, lock decisions |
+| `OtpReader`, `OtpProvider` | waiting for an OTP mail, received (never the code), timeouts, late mails set aside |
+| `JiraRaise`, `NotifyMail` | each issue raised or updated, each mail sent or why not |
+
+Passwords, tokens, OTPs and other secrets from `.env` are replaced by `***`, so you can attach a
+log to a bug. To find one test, search the file for its ID (e.g. `APPROVALS-API-053`) and read
+the lines between its `START` and `END` in the same worker.
+
+Settings (all optional, in `.env`): `LOG_LEVEL` (`DEBUG` default, `INFO` to skip the bodies,
+`WARN`, `ERROR`), `LOG_ENABLED=false` to turn it off, `LOG_DIR`, `LOG_RETENTION_DAYS` (local files
+older than this are deleted; default 30, `0` keeps them), `LOG_BODY_MAX` (characters of a body;
+default 4000). `logs/` is not committed.
+
+---
 ## Why are some tests skipped?
 
 A skipped test always says why in the report and in the triage. Common reasons:
@@ -259,5 +299,6 @@ Offline: type-checks the code and checks every test file. It must say **All spec
 - A red test is information. Find out whether the API, the test or the BRD is wrong
   ([4. Generating tests](4-generating-tests-with-claude.md#what-you-should-check-after-generation)).
 - Don't run the whole suite in a loop against dev: each run sends OTP emails and creates `QA` data.
-- Set `DEBUG_AUTH=1` to see the session and lock decisions in the console when login behaves
-  strangely (tokens are never printed).
+- When something behaves strangely, read the [execution log](#execution-log-for-debugging) first.
+  Set `DEBUG_AUTH=1` to also see the session and lock decisions in the console (tokens are never
+  printed).

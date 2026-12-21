@@ -111,6 +111,8 @@ Never make it pass by weakening its check.
 
 ## Still stuck?
 
-- Run with `DEBUG_AUTH=1` for login, session and lock details.
+- Read the execution log `logs/Execution-<dd-MM-yyyy>.log`: search the test's ID and read from its
+  `START` to its `END` line (requests, logins, OTP waits, the error).
+- Run with `DEBUG_AUTH=1` for login, session and lock details in the console too.
 - Open the failing test in the HTML report and read its `steps.json`.
 - Ask Claude Code: paste the error and say which command you ran.

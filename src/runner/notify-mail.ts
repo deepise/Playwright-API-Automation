@@ -10,6 +10,9 @@ import nodemailer from 'nodemailer';
 import { mailEnv } from '../../config/env';
 import type { RaiseResult } from './jira-raise';
 import type { TriageReport } from './triage';
+import { getLogger } from '../core/log/logger';
+
+const fileLog = getLogger('NotifyMail');
 
 export interface JiraRun {
   mode: string;
@@ -105,6 +108,13 @@ async function send(mail: { subject: string; text: string; html: string }) {
 
 /** reports/mail.json: the last mail attempt (sent or why not), to check later why a mail did not arrive. */
 function record(entry: Record<string, unknown>) {
+  // Log file: the outcome without the addresses (they stay in reports/mail.json only).
+  const brief = Object.entries(entry)
+    .filter(([k]) => !/^(to|from|cc|bcc)$/i.test(k))
+    .map(([k, v]) => `${k}=${typeof v === 'string' ? v : JSON.stringify(v)}`)
+    .join(', ');
+  if (entry.sent === false) fileLog.error(`mail attempt: ${brief}`);
+  else fileLog.info(`mail attempt: ${brief}`);
   try {
     const dir = path.resolve(__dirname, '..', '..', 'reports');
     fs.mkdirSync(dir, { recursive: true });

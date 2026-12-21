@@ -23,3 +23,6 @@ playwright-report/
 data/swagger/history/
 
 .claude/settings.local.json
+
+# Execution logs (logs/Execution-<date>.log), local and per CI run
+logs/

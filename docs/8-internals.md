@@ -144,6 +144,29 @@ out through nodemailer. `mailEnv()` falls back to `CONFLUENCE_EMAIL` for the rec
 It never throws into the run. `scripts/notify.ts`: `--test`, `--preview`, or re-send from
 `reports/triage.json` + `reports/jira.json` (only if `jira.json` is from the same run).
 
+## Logging (`src/core/log/logger.ts`, `src/core/log/redact.ts`)
+
+`getLogger('<Class>')` returns `debug/info/warn/error`. A line is
+`dd-MM-yyyy HH:mm [thread] LEVEL Class : message (file:line)`: the thread is
+`worker-<TEST_WORKER_INDEX>` in a Playwright worker, else `main`; `file:line` is the first stack
+frame outside the logger. Further lines of a message are indented. Every message goes through
+`redact()` (also used for Jira issues): values of secret-looking env variables, JWTs, Bearer/Basic
+credentials and password/OTP/token JSON fields become `***`. Lines are appended synchronously
+(`fs.appendFileSync`), so workers can share a file; a write error is reported once on stderr and
+never fails a run.
+
+File name: `Execution-<dd-MM-yyyy>.log` locally (recomputed per line, so a run past midnight
+continues in the new day's file). On CI (`CI`, `GITHUB_ACTIONS`, ... set) `initLogging()` fixes one
+name per run, `Execution-<date>_run-<CI run id>` (or `_<HH-mm-ss>`), in `LOG_FILE_NAME`;
+`playwright.config.ts` calls it in the main process before the workers start, and they inherit the
+variable. Locally, `initLogging()` also deletes files older than `LOG_RETENTION_DAYS`.
+
+Who logs: `ApiClient.fetch()` (INFO per exchange, DEBUG headers and bodies cut at `LOG_BODY_MAX`,
+WARN on retry), the session manager (its old `DEBUG_AUTH` trace is now DEBUG lines; `DEBUG_AUTH=1`
+still echoes them to stderr), `OtpReader` / the IMAP provider, the `_ctx` fixture (`START` / `END`
+per test), the triage reporter (`RUN START` / `RUN END`, worker stderr, runner errors), Jira raising
+and the mail summary (addresses are left out of the log).
+
 ## `sync` (`scripts/sync.ts`)
 
 Runs `fetch-swagger.ts` and `fetch-brd.ts` as child processes (skipped with `--offline`), then per

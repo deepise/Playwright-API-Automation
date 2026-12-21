@@ -93,6 +93,18 @@ See [5. Running tests: mail](5-running-tests-and-reports.md#run-summary-by-mail)
 | `SMTP_USER`, `SMTP_PASSWORD` | Empty: `IMAP_USER`, `IMAP_PASSWORD` (the OTP mailbox's app password) |
 | `MAIL_FROM` | sender. Empty: the SMTP user |
 
+### Logging (optional)
+
+See [5. Running tests: execution log](5-running-tests-and-reports.md#execution-log-for-debugging).
+
+| Variable | Meaning |
+|---|---|
+| `LOG_LEVEL` | `DEBUG` (default: also request/response headers and bodies), `INFO`, `WARN`, `ERROR` |
+| `LOG_ENABLED` | `false` turns the log file off. Default `true` |
+| `LOG_DIR` | folder, relative to the project root. Default `logs` |
+| `LOG_RETENTION_DAYS` | local files older than this are deleted at the start of a run. Default 30; `0` keeps all |
+| `LOG_BODY_MAX` | characters of a request/response body in the log. Default 4000 |
+
 ---
 
 ## The app profile folder: `config/apps/banking/`

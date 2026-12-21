@@ -10,6 +10,9 @@
 import type { APIResponse } from '@playwright/test';
 import type { Secrets } from '../http/secrets';
 import { explicitOtpCapture, type OtpProvider } from './otp';
+import { getLogger } from '../log/logger';
+
+const log = getLogger('OtpReader');
 
 export interface OtpReadOptions {
   /** Only accept mail to this address. Default: the role's <PREFIX>_EMAIL when set. */
@@ -29,6 +32,8 @@ export class OtpReader {
 
   async read<T extends APIResponse>(trigger: () => Promise<T>, o: OtpReadOptions = {}): Promise<{ response: T; code: string }> {
     const label = o.label ?? this.opts.label ?? 'OTP';
+    const what = o.pattern ? 'mail' : 'OTP';
+    log.debug(`${label}: snapshot of the mailbox before the request (waiting for the auth-flow lock)`);
     const capture = await this.provider.begin(label, { recipient: o.recipient ?? this.opts.recipient?.(), pattern: o.pattern });
     try {
       let response: T;
@@ -41,11 +46,21 @@ export class OtpReader {
       const status = response.status();
       if (status < 200 || status >= 300) {
         const body = this.secrets.mask(await response.text().catch(() => '')).slice(0, 1500);
+        log.warn(`${label}: the request that should send the mail answered ${status}, so nothing was sent`);
         throw new Error(`${label}: the request that should send the mail answered ${status}, so nothing was sent.\n  response: ${body || '(empty)'}`);
       }
       capture.sent();
-      const code = await capture.wait();
+      log.info(`${label}: request answered ${status}, waiting for the ${what} mail`);
+      const waitStarted = Date.now();
+      let code: string;
+      try {
+        code = await capture.wait();
+      } catch (e) {
+        log.error(`${label}: ${what} mail not received after ${Date.now() - waitStarted} ms: ${(e as Error).message}`);
+        throw e;
+      }
       this.secrets.add(code);
+      log.info(`${label}: ${what} mail received after ${Date.now() - waitStarted} ms`);
       this.opts.onNote?.(`${label}: ${o.pattern ? 'mail' : 'OTP'} received`);
       return { response, code };
     } finally {

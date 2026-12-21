@@ -7,7 +7,12 @@
  */
 import { defineConfig } from '@playwright/test';
 import { loadAppProfile } from './src/core/config/app-profile';
+import { initLogging } from './src/core/log/logger';
 import { AUTH_PROJECT } from './src/runner/projects';
+
+// logs/Execution-<dd-MM-yyyy>.log (local, one per day) or one file per CI run: fixed here, in the
+// main process, so the workers it starts write to the same file.
+initLogging();
 
 const S = '[\\\\/]'; // path separator on any OS
 const authModule = loadAppProfile().auth.module;

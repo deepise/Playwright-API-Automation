@@ -24,6 +24,7 @@ import { sha256 } from '../swagger/openapi';
 import type { FreshGrant, RoleUser, SessionGrant } from './flows';
 import { getOtpProvider } from './otp';
 import { OtpReader } from './otp-reader';
+import { getLogger } from '../log/logger';
 
 export interface StoredToken {
   token: string;
@@ -62,10 +63,8 @@ export interface TokenStatus {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const RETRYABLE_FS = new Set(['EPERM', 'EBUSY', 'EACCES']);
-/** DEBUG_AUTH=1 traces cache/lock decisions to stderr (never token values). */
-const debug = (msg: string) => {
-  if (process.env.DEBUG_AUTH === '1') process.stderr.write(`[auth pid=${process.pid} ${new Date().toISOString().slice(11, 23)}] ${msg}\n`);
-};
+/** Cache/lock decisions go to the log file (never token values); DEBUG_AUTH=1 also prints them to stderr. */
+const log = getLogger('SessionManager', { echo: () => process.env.DEBUG_AUTH === '1' });
 const fp = (t?: StoredToken) => (t ? `#${sha256(t.token).slice(0, 6)}` : 'none');
 
 function parseExpiry(v: unknown): number | undefined {
@@ -110,21 +109,21 @@ export class SessionManager implements TokenProvider {
     const mem = this.memFor(role);
     const hit = this.usable(kind, mem[kind]) ?? this.usable(kind, this.readStore(role)[kind]);
     if (hit) {
-      debug(`${tag}: cache hit ${fp(hit)}`);
+      log.debug(`${tag}: cache hit ${fp(hit)}`);
       return (mem[kind] = hit).token;
     }
-    debug(`${tag}: no usable token (mem ${fp(mem[kind])}, store ${fp(this.readStore(role)[kind])}), waiting for lock`);
+    log.debug(`${tag}: no usable token (mem ${fp(mem[kind])}, store ${fp(this.readStore(role)[kind])}), waiting for lock`);
 
     return this.withLock(kind, role, async () => {
       // Another process may have minted it while we waited for the lock.
       const again = this.usable(kind, this.readStore(role)[kind]);
       if (again) {
-        debug(`${tag}: minted by another process meanwhile ${fp(again)}`);
+        log.debug(`${tag}: minted by another process meanwhile ${fp(again)}`);
         return (mem[kind] = again).token;
       }
-      debug(`${tag}: minting`);
+      log.debug(`${tag}: minting`);
       const minted = await this.mint(kind, role);
-      debug(`${tag}: minted ${fp(minted)}`);
+      log.debug(`${tag}: minted ${fp(minted)}`);
       return minted.token;
     });
   }
@@ -142,7 +141,7 @@ export class SessionManager implements TokenProvider {
     };
     const hit = ok(mem.fresh) ?? ok(this.readStore(role).fresh);
     if (hit) {
-      debug(`${role}/fresh: session MFA still recent ${fp(hit)}`);
+      log.debug(`${role}/fresh: session MFA still recent ${fp(hit)}`);
       mem.fresh = hit;
       return session;
     }
@@ -152,7 +151,7 @@ export class SessionManager implements TokenProvider {
         mem.fresh = again;
         return session;
       }
-      debug(`${role}/fresh: running step-up`);
+      log.debug(`${role}/fresh: running step-up`);
       await this.mint('fresh', role);
       return session;
     });
@@ -172,7 +171,7 @@ export class SessionManager implements TokenProvider {
     // have replaced it, and dropping the replacement would cause a second login/OTP mail.
     const matches = (t?: StoredToken) => !!t && (rejected === undefined || t.token === rejected);
     const drop = (s: Scoped) => {
-      debug(`${role}/${kind}: invalidate ${rejected ? `#${sha256(rejected).slice(0, 6)}` : '(any)'} vs ${fp(s[kind])} -> ${matches(s[kind]) ? 'dropped' : 'kept'}`);
+      log.debug(`${role}/${kind}: invalidate ${rejected ? `#${sha256(rejected).slice(0, 6)}` : '(any)'} vs ${fp(s[kind])} -> ${matches(s[kind]) ? 'dropped' : 'kept'}`);
       if (!matches(s[kind])) return;
       delete s[kind];
       if (kind === 'session') delete s.fresh; // a fresh token is useless without its session
@@ -307,8 +306,13 @@ export class SessionManager implements TokenProvider {
       secrets.add(user.password);
       const api = new ApiClient({ request: ctx, baseUrl: this.baseUrl, profile: this.profile, role: def, tokens: this, secrets, onLog, recipient: () => user.email });
       const otp = new OtpReader(getOtpProvider(), secrets, { recipient: () => user.email, label: `${this.flowName(kind)} (as ${def.title})`, onNote: (n) => onLog({ label: n, note: n }) });
-      return await this.runFlow(kind, { api, user, otp });
+      log.info(`${role}/${kind}: running the ${this.flowName(kind)} as ${def.title}`);
+      const started = Date.now();
+      const t = await this.runFlow(kind, { api, user, otp });
+      log.info(`${role}/${kind}: ${this.flowName(kind)} passed in ${Date.now() - started} ms, token ${fp(t)} valid until ${new Date(t.expiresAt).toISOString()}`);
+      return t;
     } catch (e) {
+      log.error(`${role}/${kind}: the ${this.flowName(kind)} failed: ${secrets.mask((e as Error).message)}`);
       throw new Error(`Could not obtain a ${kind} token for role "${role}": the ${this.flowName(kind)} failed.\n${secrets.mask((e as Error).message)}`);
     } finally {
       await ctx.dispose();

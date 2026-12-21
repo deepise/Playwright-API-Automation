@@ -41,6 +41,7 @@ New here? Follow **[docs/1-getting-started.md](docs/1-getting-started.md)** step
 | Find out why tests failed or were skipped (bug or not?) | read the triage printed after the run, or type `/triage-failures` in Claude Code: [Triage](docs/5-running-tests-and-reports.md#why-did-a-test-fail-is-it-a-bug-triage) |
 | Get Jira bugs raised for failed tests automatically | `JIRA_AUTO_RAISE=on` + `JIRA_PROJECT_KEY` in `.env`: [Jira](docs/5-running-tests-and-reports.md#raising-jira-issues-automatically) |
 | Get a mail with the bugs raised by a run (e.g. scheduled CI while away) | `MAIL_NOTIFY=raised` in `.env`: [Mail](docs/5-running-tests-and-reports.md#run-summary-by-mail) |
+| Debug a run (every request, login, OTP and test, with time and worker) | read `logs/Execution-<dd-MM-yyyy>.log`: [Execution log](docs/5-running-tests-and-reports.md#execution-log-for-debugging) |
 | Look up a command | [All commands](#all-commands) |
 | Run tests and read the report | [5. Running tests and reports](docs/5-running-tests-and-reports.md) |
 | Look up an `.env` variable or a profile setting | [6. Configuration](docs/6-configuration.md) |
@@ -201,6 +202,7 @@ data/swagger/, data/brd/  downloaded spec and BRD (don't edit by hand)
 prompts/, templates/      how Claude writes tests
 docs/                     this guide
 reports/                  test reports (not committed)
+logs/                     execution logs, one file per day / per CI run (not committed)
 runtime/                  saved sessions, OTP bookkeeping (not committed)
 src/, scripts/            framework code (generic, rarely changed)
 ```

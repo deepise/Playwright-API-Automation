@@ -53,21 +53,12 @@ export function candidates(report: TriageReport, raise: string[]): Candidate[] {
 
 // ---------------------------------------------------------------------------- redaction
 
-const SECRET_NAME = /(PASSWORD|TOKEN|SECRET|API_KEY|_KEY$|OTP|USERNAME|_EMAIL$|^IMAP_USER$|AUTH_HEADER|COOKIE)/i;
-let secretValues: string[] | undefined;
-/** Removes secret-looking values (from env), bearer tokens and JWTs. */
-export function redact(text: string): string {
-  secretValues ??= Object.entries(process.env)
-    .filter(([k, v]) => SECRET_NAME.test(k) && typeof v === 'string' && v.trim().length >= 5 && !/^(true|false|imap|static)$/i.test(v.trim()))
-    .map(([, v]) => v!.trim())
-    .sort((a, b) => b.length - a.length);
-  let out = text;
-  for (const s of secretValues) out = out.split(s).join('***');
-  return out
-    .replace(/eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}/g, '[jwt]')
-    .replace(/(Bearer|Basic)\s+[\w.~+/=-]{8,}/gi, '$1 ***')
-    .replace(/("(?:password|otp|code|token|accessToken|refreshToken)"\s*:\s*")[^"]*"/gi, '$1***"');
-}
+// Shared with the log files and mails: src/core/log/redact.ts.
+export { redact } from '../core/log/redact';
+import { redact } from '../core/log/redact';
+import { getLogger } from '../core/log/logger';
+
+const fileLog = getLogger('JiraRaise');
 
 // ---------------------------------------------------------------------------- issue text
 
@@ -146,6 +137,7 @@ export async function raiseToJira(report: TriageReport, rootDir: string, opts: {
   try {
     env = jiraEnv();
   } catch (e) {
+    fileLog.error(`not raising, settings invalid: ${(e as Error).message}`);
     log(`\nJira: not raising, settings invalid: ${(e as Error).message}`);
     return [];
   }
@@ -156,7 +148,9 @@ export async function raiseToJira(report: TriageReport, rootDir: string, opts: {
     log(`\n=== Jira (${mode}): nothing to raise (no ${env.raise.join(' / ')} results) ===`);
     return [];
   }
+  fileLog.info(`${mode}: ${list.length} candidate(s) to raise or update`);
   if (env.missing.length && mode === 'on') {
+    fileLog.warn(`not raising ${list.length} issue(s), not configured: ${env.missing.join('; ')}`);
     log(`\nJira: not raising ${list.length} issue(s), not configured: ${env.missing.join('; ')}.`);
     return [];
   }
@@ -193,6 +187,11 @@ export async function raiseToJira(report: TriageReport, rootDir: string, opts: {
     }
   }
 
+  for (const r of results) {
+    const line = `${mode} ${r.outcome} ${r.key ?? '-'} [${r.label}] ${r.test} (module ${r.module}, ${r.kind}): ${r.summary}${r.error ? ` | ${r.error}` : ''}`;
+    if (r.outcome === 'error') fileLog.error(line);
+    else fileLog.info(line);
+  }
   fs.mkdirSync(path.join(rootDir, 'reports'), { recursive: true });
   fs.writeFileSync(path.join(rootDir, 'reports', 'jira.json'), `${JSON.stringify({ mode, at: new Date().toISOString(), results }, null, 2)}\n`);
   log(renderRaise(mode, results, opts.max ?? env.maxPerRun, env.missing));

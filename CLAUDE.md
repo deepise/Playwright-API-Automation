@@ -57,6 +57,7 @@ Always fetch fresh before generating; never work from memory. Find an endpoint's
 | Test fixtures, `expect` matchers | `src/runner/fixtures.ts`, `src/runner/matchers.ts` (re-exported by `tests/fixtures.ts`) |
 | Domain notes (API conventions, confirmed facts that override the BRD), test-data rules | `config/apps/<APP_PROFILE>/domain-notes.md`, `test-data.rules.json` |
 | Generation procedure, spec shapes | `prompts/generate.md`, `prompts/update.md`, `templates/*.spec.ts.tmpl` |
+| Execution logs (`getLogger('<Class>')`, redacted; never log secrets yourself) | `logs/Execution-<dd-MM-yyyy>.log` (per CI run on CI), `src/core/log/` |
 | Generation briefs (local, gitignored) / what was generated | `.gen/<module>/` / `tests/generation-state.json` |
 | Generic app-profile contract | `src/core/config/app-profile.schema.ts` |
 

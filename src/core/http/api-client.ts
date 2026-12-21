@@ -22,6 +22,9 @@ import { endpointMatches, isSensitiveEndpoint, type LoadedProfile } from '../con
 import type { RoleDef } from '../config/app-profile.schema';
 import { explicitOtpCapture, recordPendingOtpMail } from '../auth/otp';
 import type { Secrets } from './secrets';
+import { getLogger, logBody } from '../log/logger';
+
+const log = getLogger('ApiClient');
 
 export type TokenKind = 'session' | 'fresh';
 
@@ -150,16 +153,31 @@ export class ApiClient {
         loggedBody = opts.data;
       }
 
+      const maskedUrl = this.o.secrets.mask(url);
+      const who = `[role ${this.o.role.key}, auth ${typeof mode === 'string' ? mode : 'token'}${attempt === '1' ? '' : `, attempt ${attempt}`}]`;
+      const maskedReqBody = loggedBody === undefined ? undefined : this.o.secrets.maskBody(loggedBody);
+      log.debug(`--> ${M} ${maskedUrl} ${who}\n  headers: ${JSON.stringify(maskHeaders(headers, this.o.secrets))}\n  body: ${logBody(maskedReqBody)}`);
       const started = Date.now();
-      const res = await this.o.request.fetch(url, fo);
+      let res: APIResponse;
+      try {
+        res = await this.o.request.fetch(url, fo);
+      } catch (e) {
+        log.error(`${M} ${maskedUrl} ${who} failed after ${Date.now() - started} ms: ${this.o.secrets.mask((e as Error).message)}`);
+        throw e;
+      }
       const timeMs = Date.now() - started;
       const text = await res.text().catch(() => '');
-      infos.set(res, { method: M, url: this.o.secrets.mask(url), label, timeMs });
+      infos.set(res, { method: M, url: maskedUrl, label, timeMs });
+      const maskedResBody = text ? this.o.secrets.maskBody(text.slice(0, MAX_LOG_BODY)) : '';
+      const line = `${M} ${maskedUrl} -> ${res.status()} (${timeMs} ms) ${who}`;
+      if (res.status() >= 500) log.warn(line);
+      else log.info(line);
+      log.debug(`<-- ${res.status()} ${label}\n  body: ${logBody(maskedResBody)}`);
       this.o.onLog?.({
         label,
         attempt,
-        request: { method: M, url: this.o.secrets.mask(url), headers: maskHeaders(headers, this.o.secrets), body: loggedBody === undefined ? undefined : this.o.secrets.maskBody(loggedBody) },
-        response: { status: res.status(), timeMs, headers: res.headers(), body: text ? this.o.secrets.maskBody(text.slice(0, MAX_LOG_BODY)) : '' },
+        request: { method: M, url: maskedUrl, headers: maskHeaders(headers, this.o.secrets), body: maskedReqBody },
+        response: { status: res.status(), timeMs, headers: res.headers(), body: maskedResBody },
       });
       return { res, text };
     };
@@ -177,6 +195,7 @@ export class ApiClient {
       // Cached token revoked or expired server-side: log in again, once.
       // In session-mfa mode the "fresh" credential IS the session token, so a 401 means the session is gone.
       const kind: TokenKind = mode === 'fresh' && fresh?.mode === 'session-mfa' ? 'session' : mode;
+      log.warn(`${label}: session no longer valid (${res.status()}) for role ${this.o.role.key}, logging in again and retrying once`);
       this.o.tokens.invalidate(kind, this.o.role.key, usedToken);
       ({ res, text } = await send('2 (logged in again after 401)'));
     } else if (
@@ -187,6 +206,7 @@ export class ApiClient {
       (!fresh.staleWhen.bodyContains || text.includes(fresh.staleWhen.bodyContains))
     ) {
       // The server says the recent-auth proof is too old: get a new one (step-up), retry once.
+      log.warn(`${label}: recent MFA is stale (${res.status()}) for role ${this.o.role.key}, renewing step-up and retrying once`);
       this.o.tokens.invalidate('fresh', this.o.role.key, usedToken);
       ({ res, text } = await send('2 (step-up renewed after stale answer)'));
     }
@@ -194,6 +214,7 @@ export class ApiClient {
     // An OTP mail was triggered that nobody is reading: make the next OTP flow set it aside.
     const ok = res.status() >= 200 && res.status() < 300;
     if (ok && !explicitOtpCapture.active() && this.o.profile.auth.otpTriggers.some((p) => endpoints.some((e) => endpointMatches(e, p)))) {
+      log.info(`${label}: triggered an OTP mail nobody reads; recorded as pending so the next OTP flow sets it aside`);
       await recordPendingOtpMail(label, sentAt, this.o.recipient?.());
     }
     return res;

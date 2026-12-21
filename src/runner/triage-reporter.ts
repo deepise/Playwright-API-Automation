@@ -4,8 +4,9 @@
  * Rules: src/runner/triage.ts. `npm run triage` does the same from reports/results.json. Generic.
  */
 import path from 'node:path';
-import type { FullResult, Reporter, TestCase, TestResult } from '@playwright/test/reporter';
+import type { FullConfig, FullResult, Reporter, Suite, TestCase, TestError, TestResult } from '@playwright/test/reporter';
 import { jiraEnv } from '../../config/env';
+import { getLogger, logFilePath } from '../core/log/logger';
 import { raiseToJira } from './jira-raise';
 import { notifyRun } from './notify-mail';
 import { renderConsole, triage, writeTriage, type TriageInput } from './triage';
@@ -19,11 +20,31 @@ function describesOf(test: TestCase): string[] {
   return titles;
 }
 
+const log = getLogger('Run');
+
 export default class TriageReporter implements Reporter {
   private readonly tests = new Map<TestCase, TestResult>();
+  private started = Date.now();
 
   printsToStdio() {
     return true;
+  }
+
+  onBegin(config: FullConfig, suite: Suite) {
+    this.started = Date.now();
+    const projects = [...new Set(suite.allTests().map((t) => t.parent.project()?.name ?? '?'))].join(', ');
+    const args = process.argv.slice(2).filter((a) => a !== 'test').join(' ');
+    log.info(`RUN START ${suite.allTests().length} test(s), projects [${projects}], ${config.workers} worker(s), env ${process.env.ENV ?? '-'}, profile ${process.env.APP_PROFILE ?? '-'}${args ? `, args: ${args}` : ''}`);
+    log.info(`log file: ${logFilePath()}`);
+  }
+
+  onStdErr(chunk: string | Buffer, test?: TestCase) {
+    const text = chunk.toString().trimEnd();
+    if (text) log.debug(`stderr${test ? ` (${test.title})` : ''}: ${text}`);
+  }
+
+  onError(error: TestError) {
+    log.error(`runner error: ${error.message ?? error.value ?? 'unknown'}`, error.stack);
   }
 
   onTestEnd(test: TestCase, result: TestResult) {
@@ -31,6 +52,17 @@ export default class TriageReporter implements Reporter {
   }
 
   async onEnd(result: FullResult) {
+    const c = { passed: 0, failed: 0, flaky: 0, skipped: 0 };
+    for (const [test] of this.tests) {
+      const o = test.outcome();
+      if (o === 'expected') c.passed++;
+      else if (o === 'unexpected') c.failed++;
+      else if (o === 'flaky') c.flaky++;
+      else c.skipped++;
+    }
+    const end = `RUN END ${result.status.toUpperCase()} in ${Math.round((Date.now() - this.started) / 1000)} s: ${c.passed} passed, ${c.failed} failed, ${c.flaky} flaky, ${c.skipped} skipped`;
+    if (result.status === 'passed') log.info(end);
+    else log.warn(end);
     if (!this.tests.size) return;
     const inputs: TriageInput[] = [...this.tests].map(([test, result]) => ({
       title: test.title,
