@@ -133,6 +133,8 @@ it creates an issue (REST v2, wiki markup), at most `JIRA_MAX_ISSUES_PER_RUN` pe
 `raiseToJira()` never throws. The triage reporter awaits it in `onEnd` (not for interrupted runs);
 `scripts/jira-raise.ts` runs it from `reports/triage.json`. Results go to `reports/jira.json`.
 
+`scripts/jira-bugs.ts` (`npm run jira:bugs`) lists them back, read-only: `JiraClient.search()` (paged; `/rest/api/3/search/jql` with `nextPageToken`, else v2 with `startAt`) for `project = KEY AND labels in (JIRA_LABELS)`, plus `--open` / `--module` / `--since` clauses. Module, verdict and test ID come from the `module-*` / `verdict-*` labels and the `[API test] <ID>` summary; keys found in `reports/jira.json` are marked as from the last run.
+
 ## Run summary mail (`src/runner/notify-mail.ts`)
 
 After `raiseToJira()`, the triage reporter calls `notifyRun(report, { mode, results })`.

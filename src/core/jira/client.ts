@@ -16,6 +16,22 @@ export interface NewIssue {
   labels: string[];
 }
 
+export interface FoundIssue {
+  key: string;
+  url: string;
+  summary: string;
+  status: string;
+  /** new | indeterminate | done */
+  statusCategory: string;
+  resolution?: string;
+  labels: string[];
+  created: string;
+  updated: string;
+  assignee?: string;
+  priority?: string;
+  issueType: string;
+}
+
 export class JiraClient {
   constructor(private readonly cfg: JiraConfig) {}
 
@@ -76,6 +92,54 @@ export class JiraClient {
     }
     const issue = found.issues?.[0];
     return issue ? { key: issue.key, status: issue.fields?.status?.name ?? '' } : undefined;
+  }
+
+  /** All issues matching the JQL (paged), with the fields the bug list needs. Read-only. */
+  async search(jql: string, max = 1000): Promise<FoundIssue[]> {
+    const fields = 'summary,status,labels,created,updated,resolution,assignee,priority,issuetype';
+    type Raw = { key: string; fields?: Record<string, any> };
+    type Page = { issues?: Raw[]; nextPageToken?: string; isLast?: boolean; total?: number; startAt?: number };
+    const out: Raw[] = [];
+    let cloud = true;
+    let token: string | undefined;
+    while (out.length < max) {
+      const size = Math.min(100, max - out.length);
+      let page: Page;
+      if (cloud) {
+        try {
+          page = await this.call<Page>('GET', `/rest/api/3/search/jql?jql=${encodeURIComponent(jql)}&fields=${fields}&maxResults=${size}${token ? `&nextPageToken=${encodeURIComponent(token)}` : ''}`);
+        } catch (e) {
+          if ((e as { status?: number }).status !== 404 || out.length) throw e;
+          cloud = false; // Data Center / Server
+          continue;
+        }
+        out.push(...(page.issues ?? []));
+        token = page.nextPageToken;
+        if (!token || page.isLast || !page.issues?.length) break;
+      } else {
+        page = await this.call<Page>('GET', `/rest/api/2/search?jql=${encodeURIComponent(jql)}&fields=${fields}&maxResults=${size}&startAt=${out.length}`);
+        out.push(...(page.issues ?? []));
+        if (!page.issues?.length || out.length >= (page.total ?? 0)) break;
+      }
+    }
+    return out.map(({ key, fields: f = {} }) => ({
+      key,
+      url: this.browseUrl(key),
+      summary: String(f.summary ?? ''),
+      status: String(f.status?.name ?? ''),
+      statusCategory: String(f.status?.statusCategory?.key ?? ''),
+      resolution: f.resolution?.name ? String(f.resolution.name) : undefined,
+      labels: Array.isArray(f.labels) ? f.labels.map(String) : [],
+      created: String(f.created ?? ''),
+      updated: String(f.updated ?? ''),
+      assignee: f.assignee?.displayName ? String(f.assignee.displayName) : undefined,
+      priority: f.priority?.name ? String(f.priority.name) : undefined,
+      issueType: String(f.issuetype?.name ?? ''),
+    }));
+  }
+
+  get projectKey(): string {
+    return this.cfg.projectKey;
   }
 
   async createIssue(issue: NewIssue): Promise<{ key: string; url: string }> {

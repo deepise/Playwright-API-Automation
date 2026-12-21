@@ -154,6 +154,27 @@ setting is wrong, the run says so and carries on: Jira never fails a test run.
 | `npm run jira:raise -- --dry-run` | what the last run would raise (from `reports/triage.json`) |
 | `npm run jira:raise` | raise them now (e.g. with `JIRA_AUTO_RAISE=off`, after looking at the triage) |
 | `npm run jira:raise -- --max 30` | the same, with a higher cap for this time |
+
+### The list of raised bugs
+
+```bash
+npm run jira:bugs
+```
+
+Asks Jira for every issue the framework raised (they all carry the `JIRA_LABELS` label,
+`api-test-auto` by default) and prints them per module: issue key, status, test ID, verdict,
+created date, assignee, summary and link. Open issues come first; `*` marks the ones the last run
+raised or updated. It only reads, so it is safe to run any time, locally or in CI.
+
+| Command | What |
+|---|---|
+| `npm run jira:bugs -- --open` | only unresolved issues |
+| `npm run jira:bugs -- --module approvals` | one module |
+| `npm run jira:bugs -- --since 7` | created in the last 7 days (or `--since 2026-12-01`) |
+| `npm run jira:bugs -- --markdown` | also writes `reports/jira-bugs.md`: a summary per module and a table with links, to share |
+| `npm run jira:bugs -- --json` | also writes `reports/jira-bugs.json` |
+
+Issues raised by hand (not by the framework) are not listed unless they carry the same label.
 | `/triage-failures` in Claude Code | Claude checks each failure against the spec and BRD, then raises or comments in Jira through the **Atlassian MCP**, with the same labels (so nothing is raised twice). Needs the Atlassian MCP connected (`/mcp` in Claude Code). |
 
 Why two ways? The automatic raising runs inside the test run (also in CI), where there is no

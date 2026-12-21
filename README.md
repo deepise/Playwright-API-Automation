@@ -40,6 +40,7 @@ New here? Follow **[docs/1-getting-started.md](docs/1-getting-started.md)** step
 | See how many endpoints and tests there are, per module | `npm run stats` |
 | Find out why tests failed or were skipped (bug or not?) | read the triage printed after the run, or type `/triage-failures` in Claude Code: [Triage](docs/5-running-tests-and-reports.md#why-did-a-test-fail-is-it-a-bug-triage) |
 | Get Jira bugs raised for failed tests automatically | `JIRA_AUTO_RAISE=on` + `JIRA_PROJECT_KEY` in `.env`: [Jira](docs/5-running-tests-and-reports.md#raising-jira-issues-automatically) |
+| See the list of bugs the framework has raised in Jira | `npm run jira:bugs` (`-- --open` for open ones only): [Bug list](docs/5-running-tests-and-reports.md#the-list-of-raised-bugs) |
 | Get a mail with the bugs raised by a run (e.g. scheduled CI while away) | `MAIL_NOTIFY=raised` in `.env`: [Mail](docs/5-running-tests-and-reports.md#run-summary-by-mail) |
 | Debug a run (every request, login, OTP and test, with time and worker) | read `logs/Execution-<dd-MM-yyyy>.log`: [Execution log](docs/5-running-tests-and-reports.md#execution-log-for-debugging) |
 | Look up a command | [All commands](#all-commands) |
@@ -179,13 +180,14 @@ Details: [4. Generating tests](docs/4-generating-tests-with-claude.md).
 | `npx playwright test <folder> --list` | list the tests without running them | nothing |
 | `npm run triage` | why the last run's tests failed (likely bug / needs review / not a bug) and were skipped, with what to do; writes `reports/triage.md` (also printed after every run) | nothing |
 | `npm run jira:raise` | raise Jira issues for the last run's likely bugs, needs-review failures and BRD conflicts (`-- --dry-run`: only show them; `-- --check`: test the Jira settings). With `JIRA_AUTO_RAISE=on` every run does it by itself | Jira |
+| `npm run jira:bugs` | list every Jira issue the framework raised, per module, with status, test ID, verdict and link (`-- --open`, `--module <m>`, `--since 7`, `--markdown` writes `reports/jira-bugs.md`). Read-only | Jira |
 | `npm run notify` | mail the last run's summary (Jira issues raised per module). `-- --test`: test mail; `-- --preview`: show it. With `MAIL_NOTIFY` set, every run mails by itself | mail server |
 | `npm run report:open` | open the last HTML report | nothing |
 
 **In Claude Code (skills)**: `/setup-tests`, `/generate-tests`, `/update-tests`, `/sync-tests`, `/triage-failures`.
 See [What to type into Claude Code](#what-to-type-into-claude-code).
 
-On **Windows PowerShell 5.1**, flags after `--` work for `sync`, `generate`, `update`, `stats`, `triage`, `jira:raise`, `notify` and `session:refresh`. For
+On **Windows PowerShell 5.1**, flags after `--` work for `sync`, `generate`, `update`, `stats`, `triage`, `jira:raise`, `jira:bugs`, `notify` and `session:refresh`. For
 other commands write `npm run x -- -- --flag` (PowerShell drops one `--`), or run the script directly:
 `npx tsx scripts/<name>.ts --flag`.
 

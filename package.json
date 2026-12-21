@@ -24,6 +24,7 @@
     "test:scheduled": "playwright test --grep \"@scheduled|@slow\"",
     "triage": "tsx scripts/triage.ts",
     "jira:raise": "tsx scripts/jira-raise.ts",
+    "jira:bugs": "tsx scripts/jira-bugs.ts",
     "notify": "tsx scripts/notify.ts",
     "report:open": "playwright show-report reports/html",
     "config:check": "tsx scripts/config-check.ts",
