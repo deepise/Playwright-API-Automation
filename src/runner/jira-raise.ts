@@ -3,7 +3,9 @@
  *
  * Raised (JIRA_RAISE): failures triaged *likely bug* or *needs review*, and BRD vs spec conflicts
  * (test.fixme 'conflict: ...'). Never: *not a bug* failures (environment, rate limit, session, test
- * data, test code), flaky tests, ordinary skips.
+ * data, test code), flaky tests, ordinary skips. Held for the user, not raised automatically:
+ * failures whose advice is "re-run first" (triage HELD_CATEGORIES: timeout, slow answer, record not
+ * found); `npm run jira:raise -- --test <ID>` raises them when the user decides to.
  * One issue per failure: each carries the label `apitest-<fingerprint>` (test ID + category), and an
  * unresolved issue with that label is reused, never duplicated (the /triage-failures skill uses the
  * same label through the Atlassian MCP). At most JIRA_MAX_ISSUES_PER_RUN new issues per run.
@@ -13,7 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { jiraEnv } from '../../config/env';
 import { JiraClient } from '../core/jira/client';
-import { commandsFor, type TriageItem, type TriageReport } from './triage';
+import { commandsFor, HELD_CATEGORIES, raiseCommand, type TriageItem, type TriageReport } from './triage';
 
 export type RaiseOutcome = 'raised' | 'already-open' | 'commented' | 'would-raise' | 'skipped-cap' | 'error';
 
@@ -40,16 +42,34 @@ const RANK = { 'likely-bug': 0, conflict: 1, 'needs-review': 2 } as const;
 
 export const isConflict = (i: TriageItem) => i.skip?.kind === 'fixme' && /^Known BRD vs spec conflict/.test(i.skip.reason);
 
+export interface Selection {
+  /** Only these tests (IDs, or file:line). The user's decision: held failures among them are raised too. */
+  only?: string[];
+  /** Also raise the held (re-run first) failures. */
+  includeHeld?: boolean;
+}
+
+const idOf = (i: TriageItem) => i.id ?? i.test.location;
+/** Held = re-run first. Derived from the category too, for a triage.json written before the flag existed. */
+const isHeld = (i: TriageItem) => !!i.failure && i.failure.verdict !== 'not-a-bug' && (i.failure.held ?? HELD_CATEGORIES.has(i.failure.category));
+
 /** What a triage would raise, most important first (before the per-run cap). */
-export function candidates(report: TriageReport, raise: string[]): Candidate[] {
+export function candidates(report: TriageReport, raise: string[], sel: Selection = {}): Candidate[] {
+  const only = sel.only?.length ? new Set(sel.only.map((s) => s.trim()).filter(Boolean)) : undefined;
+  const picked = (i: TriageItem) => !only || only.has(idOf(i));
   const out: Candidate[] = [];
   for (const i of report.failed) {
     const v = i.failure!.verdict;
-    if (v !== 'not-a-bug' && raise.includes(v)) out.push({ item: i, kind: v });
+    if (v === 'not-a-bug' || !raise.includes(v) || !picked(i)) continue;
+    if (isHeld(i) && !only && !sel.includeHeld) continue; // re-run first: the user decides
+    out.push({ item: i, kind: v });
   }
-  if (raise.includes('conflict')) for (const i of report.skipped) if (isConflict(i)) out.push({ item: i, kind: 'conflict' });
+  if (raise.includes('conflict')) for (const i of report.skipped) if (isConflict(i) && picked(i)) out.push({ item: i, kind: 'conflict' });
   return out.sort((a, b) => RANK[a.kind] - RANK[b.kind]);
 }
+
+/** Failures held back from automatic raising (re-run first), for the user to decide on. */
+export const heldFailures = (report: TriageReport) => report.failed.filter(isHeld);
 
 // ---------------------------------------------------------------------------- redaction
 
@@ -131,7 +151,7 @@ export function buildIssue(c: Candidate, fingerprintLabel: string, extraLabels: 
  * Raise (or, in dry-run, list) the triage's issues. Never throws: problems are returned / logged,
  * so a Jira outage never fails a test run.
  */
-export async function raiseToJira(report: TriageReport, rootDir: string, opts: { mode?: 'dry-run' | 'on'; max?: number; log?: (s: string) => void } = {}): Promise<RaiseResult[]> {
+export async function raiseToJira(report: TriageReport, rootDir: string, opts: { mode?: 'dry-run' | 'on'; max?: number; log?: (s: string) => void } & Selection = {}): Promise<RaiseResult[]> {
   const log = opts.log ?? console.log;
   let env: ReturnType<typeof jiraEnv>;
   try {
@@ -143,9 +163,23 @@ export async function raiseToJira(report: TriageReport, rootDir: string, opts: {
   }
   const mode = opts.mode ?? (env.mode === 'off' ? undefined : env.mode);
   if (!mode) return [];
-  const list = candidates(report, env.raise);
+  if (opts.only?.length) {
+    const known = new Set([...report.failed, ...report.skipped].map(idOf));
+    const unknown = opts.only.filter((s) => !known.has(s.trim()));
+    if (unknown.length) log(`\nJira: not in the last triage (failed or conflict): ${unknown.join(', ')}`);
+  }
+  const list = candidates(report, env.raise, opts);
+  // Held (re-run first) failures: say so, with the command to raise them on the user's decision.
+  const held = opts.only?.length || opts.includeHeld ? [] : heldFailures(report).filter((i) => env.raise.includes(i.failure!.verdict));
+  const heldNote = () => {
+    if (!held.length) return;
+    fileLog.info(`held for the user (re-run first, not raised): ${held.map((i) => `${idOf(i)} (${i.failure!.category})`).join(', ')}`);
+    log(`\nJira: ${held.length} failure(s) held for you, not raised (timeout / re-run first): ${held.map((i) => `${idOf(i)} (${i.failure!.category})`).join(', ')}`);
+    log(`  Re-run them; still failing and you want them raised: ${raiseCommand(held)}`);
+  };
   if (!list.length) {
-    log(`\n=== Jira (${mode}): nothing to raise (no ${env.raise.join(' / ')} results) ===`);
+    log(`\n=== Jira (${mode}): nothing to raise (no ${env.raise.join(' / ')} results${held.length ? ' that need no re-run' : ''}) ===`);
+    heldNote();
     return [];
   }
   fileLog.info(`${mode}: ${list.length} candidate(s) to raise or update`);
@@ -195,6 +229,7 @@ export async function raiseToJira(report: TriageReport, rootDir: string, opts: {
   fs.mkdirSync(path.join(rootDir, 'reports'), { recursive: true });
   fs.writeFileSync(path.join(rootDir, 'reports', 'jira.json'), `${JSON.stringify({ mode, at: new Date().toISOString(), results }, null, 2)}\n`);
   log(renderRaise(mode, results, opts.max ?? env.maxPerRun, env.missing));
+  heldNote();
   return results;
 }
 

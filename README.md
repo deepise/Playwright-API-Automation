@@ -179,7 +179,7 @@ Details: [4. Generating tests](docs/4-generating-tests-with-claude.md).
 | `npx playwright test --grep "<ID or @tag>"` | one test, or one tag | API |
 | `npx playwright test <folder> --list` | list the tests without running them | nothing |
 | `npm run triage` | why the last run's tests failed (likely bug / needs review / not a bug) and were skipped, with what to do; writes `reports/triage.md` (also printed after every run) | nothing |
-| `npm run jira:raise` | raise Jira issues for the last run's likely bugs, needs-review failures and BRD conflicts (`-- --dry-run`: only show them; `-- --check`: test the Jira settings). With `JIRA_AUTO_RAISE=on` every run does it by itself | Jira |
+| `npm run jira:raise` | raise Jira issues for the last run's likely bugs, needs-review failures and BRD conflicts except timeouts and other "re-run first" failures, which are held for you (`-- --test <ID>`: raise one yourself; `-- --dry-run`: only show them; `-- --check`: test the Jira settings). With `JIRA_AUTO_RAISE=on` every run does it by itself | Jira |
 | `npm run jira:bugs` | list every Jira issue the framework raised, per module, with status, test ID, verdict and link (`-- --open`, `--module <m>`, `--since 7`, `--markdown` writes `reports/jira-bugs.md`). Read-only | Jira |
 | `npm run notify` | mail the last run's summary (Jira issues raised per module). `-- --test`: test mail; `-- --preview`: show it. With `MAIL_NOTIFY` set, every run mails by itself | mail server |
 | `npm run report:open` | open the last HTML report | nothing |

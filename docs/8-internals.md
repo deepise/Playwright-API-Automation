@@ -110,7 +110,7 @@ diff, so an endpoint mapped later by `modules:apply` lands in its module.
 `classifyFailure` reads the error message (our matchers put `METHOD url` and
 `response <status>: <body>` in it) and the test's `requirement` annotations, and applies ordered
 rules. Environment first: OTP mail, network, interrupted. Then leak, then by the status received:
-429, 502–504, 5xx; error expected but success received (a BRD ref makes it a likely bug); success
+429, 502–504 (a likely bug, like any 5xx), other 5xx; error expected but success received (a BRD ref makes it a likely bug); success
 expected but 401/403/404/409/412/428/400 received; a different error. Then app-code mismatches,
 timing, code errors and value mismatches. `classifySkip` maps the skip/fixme reasons the fixtures
 write (`requires env:`, `role … not configured`, prod, mailbox, `conflict:`) to a fix. Tests that
@@ -132,6 +132,8 @@ it creates an issue (REST v2, wiki markup), at most `JIRA_MAX_ISSUES_PER_RUN` pe
 `*_EMAIL`, ...), JWTs and Bearer/Basic values, and the password/OTP/token fields of JSON bodies.
 `raiseToJira()` never throws. The triage reporter awaits it in `onEnd` (not for interrupted runs);
 `scripts/jira-raise.ts` runs it from `reports/triage.json`. Results go to `reports/jira.json`.
+
+Held failures: `classifyFailure()` sets `failure.held` for likely-bug / needs-review results whose category is in `HELD_CATEGORIES` (`timeout`, `performance`, `not found`: the advice is "re-run first"). `candidates()` skips them unless the user names them (`--test`, `Selection.only`) or passes `--include-held`; for an older `triage.json` without the flag the category decides. `raiseToJira()` prints them with `raiseCommand()`, and the mail lists them (with `MAIL_NOTIFY=raised` a held failure alone also sends the mail).
 
 `scripts/jira-bugs.ts` (`npm run jira:bugs`) lists them back, read-only: `JiraClient.search()` (paged; `/rest/api/3/search/jql` with `nextPageToken`, else v2 with `startAt`) for `project = KEY AND labels in (JIRA_LABELS)`, plus `--open` / `--module` / `--since` clauses. Module, verdict and test ID come from the `module-*` / `verdict-*` labels and the `[API test] <ID>` summary; keys found in `reports/jira.json` are marked as from the last run.
 

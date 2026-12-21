@@ -1,10 +1,12 @@
 /**
- * npm run jira:raise [-- --dry-run] [--max <n>]
+ * npm run jira:raise [-- --dry-run] [--max <n>] [--test <ID,ID>] [--include-held]
  *
  * Raise Jira issues from the last test triage (reports/triage.json, written after every run and
  * by `npm run triage`): likely bugs, needs-review failures and BRD vs spec conflicts, as set by
  * JIRA_RAISE. An open issue for the same failure (label apitest-<fingerprint>) is reused, never
  * duplicated. --dry-run lists what would be raised and creates nothing.
+ * Failures held for the user (timeout / re-run first) are left out unless named with --test (only
+ * those tests are then raised) or --include-held is given.
  *
  * With JIRA_AUTO_RAISE=on the test run does this by itself; this command is for raising after
  * the fact (e.g. after reviewing the triage, or more than JIRA_MAX_ISSUES_PER_RUN). Works locally
@@ -19,7 +21,7 @@ import type { TriageReport } from '../src/runner/triage';
 import { parseCliArgs } from './lib/cli-args';
 
 async function main() {
-  const { values } = parseCliArgs({ 'dry-run': { type: 'boolean' }, max: { type: 'string' }, check: { type: 'boolean' } }, 0);
+  const { values } = parseCliArgs({ 'dry-run': { type: 'boolean' }, max: { type: 'string' }, check: { type: 'boolean' }, test: { type: 'string' }, 'include-held': { type: 'boolean' } }, 0);
   if (values.check) return check();
   const file = path.join(ROOT_DIR, 'reports', 'triage.json');
   if (!fs.existsSync(file)) throw new Error('reports/triage.json not found: run the tests (or npm run triage) first.');
@@ -27,7 +29,7 @@ async function main() {
   const max = values.max !== undefined ? Number(values.max) : undefined;
   if (max !== undefined && (!Number.isInteger(max) || max < 1)) throw new Error('--max must be a whole number of 1 or more');
   console.log(`From reports/triage.json (${report.generatedAt}): ${report.counts.failed} failed, ${report.counts.skipped} skipped.`);
-  const results = await raiseToJira(report, ROOT_DIR, { mode: values['dry-run'] ? 'dry-run' : 'on', max });
+  const results = await raiseToJira(report, ROOT_DIR, { mode: values['dry-run'] ? 'dry-run' : 'on', max, only: values.test ? values.test.split(',').map((s) => s.trim()).filter(Boolean) : undefined, includeHeld: !!values['include-held'] });
   if (results.some((r) => r.outcome === 'error')) process.exitCode = 1;
 }
 

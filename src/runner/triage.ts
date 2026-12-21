@@ -37,7 +37,15 @@ export interface FailureTriage {
   request?: string;
   response?: { status: number; appCode?: string; message?: string; traceId?: string };
   requirements: string[];
+  /**
+   * Re-run first (timeout, slow answer, record gone): not raised in Jira automatically, the user
+   * decides after a re-run (npm run jira:raise -- --test <ID>). Only on likely-bug / needs-review.
+   */
+  held?: boolean;
 }
+
+/** Categories whose advice is "re-run it first": a single failure does not prove an API bug. */
+export const HELD_CATEGORIES = new Set(['timeout', 'performance', 'not found']);
 
 export interface SkipTriage {
   kind: 'skip' | 'fixme' | 'not-run';
@@ -158,7 +166,10 @@ export function classifyFailure(t: TriageInput): FailureTriage {
   const group = serialGroup(t);
   const inOrder = group === undefined ? '' : ` It is a step of ${group ? `the group "${group}"` : 'this file'}, whose tests run in order and share data: re-run ${group ? 'the whole group' : 'the whole file'} (Run), never the test alone, or the steps before it that create its data do not run.`;
   const make = (verdict: Verdict, category: string, reason: string, action: string, commands: string[]): FailureTriage =>
-    ({ verdict, category, reason, action: commands.includes(c.test) ? action + inOrder : action, commands, ...ex, requirements });
+    ({
+      verdict, category, reason, action: commands.includes(c.test) ? action + inOrder : action, commands, ...ex, requirements,
+      ...(verdict !== 'not-a-bug' && HELD_CATEGORIES.has(category) ? { held: true } : {}),
+    });
   const got = ex.response?.status ?? Number(msg.match(/expected status [^\n]*?, got (\d{3})/)?.[1] ?? NaN);
   const wantText = msg.match(/expected status (?:not )?([\d or]+), got/)?.[1];
   const want = wantText ? wantText.split(' or ').map(Number) : [];
@@ -168,6 +179,25 @@ export function classifyFailure(t: TriageInput): FailureTriage {
   // Infrastructure first: these say nothing about the API's behaviour.
   if (/OTP for .* not received/i.test(msg)) {
     return make('not-a-bug', 'environment: OTP mail', 'The one-time code e-mail did not arrive in time.', 'Check the mailbox, then re-run the test. If the mailbox works, the mail server was just slow.', [c.otpCheck, c.test]);
+  }
+  // The test mailbox itself (IMAP login, folder, search) and the OTP flow lock: not the API.
+  if (/cannot read mailbox|connect\/login to .* failed|opening folder IMAP_MAILBOX|searching\/reading mail failed|IMAP error/i.test(msg)) {
+    return make('not-a-bug', 'environment: mailbox', 'The test mailbox could not be read (IMAP login, folder or search failed), so no OTP / mail could be checked.', 'Check the IMAP_* settings (host, user, app password, folder) and that the mailbox is reachable, then re-run.', [c.otpCheck, c.test]);
+  }
+  if (/Timed out waiting for .*another OTP flow is running/i.test(msg)) {
+    return make('not-a-bug', 'environment: OTP lock', 'Another OTP flow held the mailbox lock for too long (or a stopped run left its lock file).', 'Make sure no other run is going, delete the lock file named in the error if none is, then re-run.', [c.test]);
+  }
+  // The request meant to send an OTP / mail was refused, so no mail went out: mail flow, not raised.
+  const mailStep = msg.match(/the request that should send the mail answered (\d{3})/);
+  if (mailStep) {
+    const s = Number(mailStep[1]);
+    return s >= 500
+      ? make('likely-bug', 'server error', `The API crashed on the request that should send the OTP / mail (${s}), so no mail was sent.`, 'Report it to the API team with the request (bug-report text in reports/triage.md): a request must never cause a 5xx.', [c.test, c.claude])
+      : make('not-a-bug', 'mail step: request refused', `The request that should send the OTP / mail was refused (${s}), so no mail was sent. Usually the role's username / password or a setting.`, "Check the role's credentials and the settings (config:check), log in again, then re-run.", [c.configCheck, c.freshSession, c.test]);
+  }
+  // Missing or wrong settings in .env / CI secrets.
+  if (/Environment group ".*" is not configured|Credentials for role .* are not configured|must be an email address|needs a real mailbox|needs IMAP_USER to be an email/i.test(msg)) {
+    return make('not-a-bug', 'configuration', `A setting is missing or wrong: ${first(msg.split('\n')[0]!)}`, 'Fix the setting in .env (local) or the CI secrets (docs/6-configuration.md), check, then re-run.', [c.configCheck, c.test]);
   }
   if (/ECONNREFUSED|ENOTFOUND|ETIMEDOUT|ECONNRESET|EAI_AGAIN|socket hang up|getaddrinfo|fetch failed|net::ERR_/i.test(msg)) {
     return make('not-a-bug', 'environment: unreachable', 'The API could not be reached (network error).', 'Check that the environment is up and the base URL in .env is right (VPN?), then re-run.', [c.configCheck, c.test]);
@@ -181,6 +211,15 @@ export function classifyFailure(t: TriageInput): FailureTriage {
   if (t.status === 'timedOut' && !Number.isFinite(got)) {
     return make('needs-review', 'timeout', 'The test ran out of time: the API answered too slowly or never answered.', 'Re-run it alone. If it times out again, open the report to see which step hangs.', [c.test, c.report]);
   }
+  // One request got no answer in time (the test itself did not run out of time): held, re-run first.
+  const requestTimeout = msg.match(/apiRequestContext\.\w+: Timeout (\d+)ms exceeded/);
+  if (requestTimeout && !Number.isFinite(got)) {
+    const request = msg.match(/→ (GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) (\S+)/);
+    return {
+      ...make('needs-review', 'timeout', `The API did not answer${request ? ` ${request[1]} ${request[2]}` : ' a request'} within ${Number(requestTimeout[1]) / 1000} s.`, 'Usually a one-off on the environment: re-run it. If the same request hangs again, it is a bug (a request must be answered, even when it is refused).', [c.test, c.report]),
+      ...(request ? { request: `${request[1]} ${request[2]}` } : {}),
+    };
+  }
 
   if (Number.isFinite(got)) {
     const wantOk = want.some((s) => s < 300);
@@ -189,10 +228,10 @@ export function classifyFailure(t: TriageInput): FailureTriage {
       return make('not-a-bug', 'rate limit', `The API refused the request because too many were sent in a short time (429${code}).${apiSays}`, 'Not an API bug. Re-run this module alone with fewer workers. If it keeps happening, the tests send too many requests in a minute and need spreading out.', [c.moduleFewWorkers, c.test]);
     }
     if (got === 502 || got === 503 || got === 504) {
-      return make('not-a-bug', 'environment: unavailable', `The API or a gateway was unavailable (${got}).`, 'The environment was down or deploying. Re-run later.', [c.test]);
+      return make('likely-bug', 'server unavailable', `The API or its gateway answered ${got}${code} (unavailable) to this request.${apiSays}`, 'Report it to the API team with the request, the time and the traceId (bug-report text in reports/triage.md): a request must be answered, not refused as unavailable. Re-run once to see if it repeats.', [c.test, c.claude]);
     }
     if (got >= 500) {
-      return make('likely-bug', 'server error', `The API crashed handling this request (${got}${code}).${apiSays}`, 'Report it to the API team with the request and traceId (bug-report text in reports/triage.md): a request must never cause a 5xx. Re-run once to see if it repeats.', [c.test, c.claude]);
+      return make('likely-bug', 'server error', `The API crashed handling this request (${got}${code}).${apiSays}`, 'Report it to the API team with the request and traceId (bug-report text in reports/triage.md): a request must never cause a 5xx.', [c.test, c.claude]);
     }
     if (wantErr && got < 300) {
       return hasBrd
@@ -244,7 +283,7 @@ export function classifyFailure(t: TriageInput): FailureTriage {
     const empty = /Received (length: 0|array:\s*\[\])/.test(msg);
     const hint = empty ? ' The API returned an empty list where the test expected a result: a list filter or search does not find the record.' : '';
     return hasBrd
-      ? make('likely-bug', 'business outcome', `The API answered, but the result differs from what the BRD describes (${what}).${hint}`, 'Re-run the test once (timing?). Still failing: check the BRD section. BRD still says so: report a bug; BRD changed: update the test.', [c.test, c.claude])
+      ? make('likely-bug', 'business outcome', `The API answered, but the result differs from what the BRD describes (${what}).${hint}`, 'Check the BRD section. BRD still says so: it is a bug; BRD changed: update the test.', [c.test, c.claude])
       : make('needs-review', 'business outcome', `A value in the response differs from what the test expected (${what}). The test has no BRD reference.${hint}`, 'Find the rule (spec, BRD, API team) before calling it a bug.', [c.test, c.claude]);
   }
   if (t.status === 'timedOut') {
@@ -339,16 +378,21 @@ const listIds = (tests: TriageItem[], n = 8) => {
   return ids.length > n ? `${ids.slice(0, n).join(', ')} and ${ids.length - n} more` : ids.join(', ');
 };
 
+/** Command that raises these held failures in Jira on the user's decision. */
+export const raiseCommand = (items: TriageItem[]) => `npm run jira:raise -- --test ${items.map((i) => i.id ?? i.test.location).join(',')}`;
+
 export function renderConsole(r: TriageReport, mdFile?: string): string {
   const o: string[] = [];
   const v = (x: Verdict) => r.failed.filter((f) => f.failure!.verdict === x).length;
   o.push('', `=== Test triage: ${r.counts.passed} passed, ${r.counts.failed} failed, ${r.counts.flaky} flaky, ${r.counts.skipped} skipped ===`);
   if (r.failed.length) {
-    o.push(`\nFAILED (${r.failed.length}): likely bug ${v('likely-bug')}, needs review ${v('needs-review')}, not a bug ${v('not-a-bug')}`);
+    const held = r.failed.filter((f) => f.failure!.held).length;
+    o.push(`\nFAILED (${r.failed.length}): likely bug ${v('likely-bug')}, needs review ${v('needs-review')}, not a bug ${v('not-a-bug')}${held ? ` (${held} held for you: re-run first)` : ''}`);
     for (const i of r.failed) {
       const f = i.failure!;
       o.push(`\n  [${LABEL[f.verdict]}] ${name(i)}`, `    ${i.test.location}  (${f.category})`, `    Why:  ${f.reason}`, `    Do:   ${f.action}`, ...runLines(f.commands, '    Run:  '));
       if (f.verdict !== 'not-a-bug' && f.requirements.length) o.push(`    BRD:  ${f.requirements.join(', ')}`);
+      if (f.held) o.push(`    Jira: not raised automatically: re-run first. Still failing and you think it is a bug: ${raiseCommand([i])}`);
     }
   }
   if (r.flaky.length) o.push(`\nFLAKY (failed, then passed on retry) (${r.flaky.length}): ${listIds(r.flaky)}`);
@@ -378,6 +422,7 @@ export function renderMarkdown(r: TriageReport): string {
       if (f.commands.length) o.push('- Run:', ...f.commands.map((x) => `  - \`${x}\``));
       if (f.requirements.length) o.push(`- BRD: ${f.requirements.join(', ')}`);
       if (f.verdict !== 'not-a-bug' && i.fingerprint) o.push(`- Jira label: \`${i.fingerprint}\``);
+      if (f.held) o.push(`- Jira: **held for you**, not raised automatically (re-run first). To raise it: \`${raiseCommand([i])}\``);
       o.push('');
       if (f.verdict === 'likely-bug') {
         o.push('Bug report (copy):', '', '```');

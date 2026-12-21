@@ -32,7 +32,8 @@ Read `reports/triage.md`. If the user named tests or a module, take only those.
      (`prompts/update.md` section 3). Never weaken an assertion to make it pass.
    - **BRD vs spec conflict:** the API follows the spec, the BRD says otherwise. Do not pick a side:
      `test.fixme(true, 'conflict: ...')` and report it.
-   - **Environment / data:** rate limit, outage, mailbox, leftover data, session. Say what to do;
+   - **Environment / data:** rate limit, API unreachable (network error), mailbox, leftover data,
+     session. Not a 5xx: a 502/503/504 answer is a bug in the API like any 5xx. Say what to do;
      no code change, unless the test itself causes it (e.g. too many requests: spread them out).
    - **Cannot tell:** say what is missing and which question to ask the API team.
 5. For *not a bug* verdicts, only check the rule did not hide a real problem (e.g. a 401 that
@@ -65,6 +66,10 @@ user approves). For each failure you confirmed as a bug or conflict, or that sti
 4. Failures you found to be a **test** problem or **environment**: no issue. If the automatic
    raising already created one, comment why it is not an API bug and suggest closing it; do not
    close or transition it yourself.
+5. Failures marked **held for you** in `reports/triage.md` (timeout, slow answer, record not found:
+   "re-run first"): never raise them on your own. List them separately, say a re-run comes first,
+   and raise one only when the user explicitly decides to (MCP as above, or
+   `npm run jira:raise -- --test <ID>`).
 
 Ask the user before creating issues unless their prompt already asked you to raise them. Never put
 tokens, passwords, OTPs or personal data in an issue.

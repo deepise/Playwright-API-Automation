@@ -8,8 +8,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import nodemailer from 'nodemailer';
 import { mailEnv } from '../../config/env';
-import type { RaiseResult } from './jira-raise';
-import type { TriageReport } from './triage';
+import { heldFailures, type RaiseResult } from './jira-raise';
+import { raiseCommand, type TriageReport } from './triage';
 import { getLogger } from '../core/log/logger';
 
 const fileLog = getLogger('NotifyMail');
@@ -36,7 +36,8 @@ const issuesOf = (jira?: JiraRun) => (jira?.results ?? []).filter((r) => ['raise
 export function shouldSend(when: string, report: TriageReport, jira?: JiraRun): boolean {
   if (when === 'always') return true;
   if (when === 'failures') return report.counts.failed > 0 || issuesOf(jira).length > 0;
-  if (when === 'raised') return issuesOf(jira).length > 0;
+  // Held failures wait for the user's decision, so they are worth a mail too.
+  if (when === 'raised') return issuesOf(jira).length > 0 || heldFailures(report).length > 0;
   return false;
 }
 
@@ -50,6 +51,8 @@ export function buildRunMail(report: TriageReport, jira?: JiraRun) {
   for (const r of issues) byModule.set(r.module, [...(byModule.get(r.module) ?? []), r]);
   const modules = [...byModule.entries()].sort((a, b) => b[1].length - a[1].length);
   const notBug = report.failed.filter((f) => f.failure!.verdict === 'not-a-bug');
+  const held = heldFailures(report);
+  const heldText = held.map((f) => `${f.id ?? f.test.location} (${f.failure!.category})`).join(', ');
   const c = report.counts;
   const dry = jira?.mode === 'dry-run';
 
@@ -66,6 +69,7 @@ export function buildRunMail(report: TriageReport, jira?: JiraRun) {
     for (const r of rs) t.push(`  ${r.key ?? '(new)'}  ${r.outcome === 'raised' ? 'NEW ' : r.outcome === 'would-raise' ? 'NEW?' : 'OPEN'}  ${VERDICT[r.kind]}  ${r.test}  label ${r.label}\n      ${r.summary}${r.url ? `\n      ${r.url}` : ''}`);
     t.push('');
   }
+  if (held.length) t.push(`Held for you, not raised (timeout / re-run first): ${heldText}`, `  Re-run them; to raise: ${raiseCommand(held)}`, '');
   if (notBug.length) t.push(`Failed but not raised (not an API bug): ${notBug.map((f) => `${f.id ?? f.test.location} (${f.failure!.category})`).join(', ')}`, '');
   if (errors.length) t.push(`Not raised: ${errors.map((e) => `${e.test} (${e.outcome === 'error' ? e.error : 'over the per-run cap'})`).join('; ')}`, '');
   t.push('Details: reports/triage.md and the HTML report of the run.');
@@ -88,6 +92,7 @@ export function buildRunMail(report: TriageReport, jira?: JiraRun) {
     }
     h.push('</table>');
   }
+  if (held.length) h.push(`<p><b>Held for you, not raised</b> (timeout / re-run first): ${esc(heldText)}<br>Re-run them; to raise: <code>${esc(raiseCommand(held))}</code></p>`);
   if (notBug.length) h.push(`<p><b>Failed but not raised</b> (not an API bug): ${notBug.map((f) => `${esc(f.id ?? f.test.location)} (${esc(f.failure!.category)})`).join(', ')}</p>`);
   if (errors.length) h.push(`<p style="color:#c00"><b>Not raised:</b> ${errors.map((e) => `${esc(e.test)} (${esc(e.outcome === 'error' ? e.error ?? '' : 'over the per-run cap')})`).join('; ')}</p>`);
   h.push('<p style="color:#666">Details: <code>reports/triage.md</code> and the HTML report of the run. Sent by the API test framework.</p></div>');

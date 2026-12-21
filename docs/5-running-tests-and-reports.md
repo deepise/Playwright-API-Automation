@@ -49,7 +49,7 @@ After every run, a short **triage** is printed under the results (only when some
 was skipped), and saved to `reports/triage.md`. For each failed test it gives:
 
 - a **verdict**:
-  - **LIKELY BUG**: the API broke a rule the test documents. Examples: a 5xx error, an error
+  - **LIKELY BUG**: the API broke a rule the test documents. Examples: a 5xx error (502, 503 and 504 included), an error
     response that leaks internals, the API accepting a request the BRD says it must reject, or a
     value that differs from the BRD.
   - **NEEDS REVIEW**: someone has to compare with the spec and BRD. Examples: a different error
@@ -105,11 +105,22 @@ suite, on your PC or in CI.
 
 | Triage result | Raised in Jira? |
 |---|---|
-| **LIKELY BUG** | yes |
+| **LIKELY BUG** (including any 5xx server error, also on a request that should send a mail) | yes |
 | **NEEDS REVIEW** | yes (the issue says the verdict still needs checking) |
+| Timeout (the test ran out of time, or one request got no answer in time), slow answer, record not found: the advice is **re-run first** | **no, held for you**: you decide after a re-run (below) |
 | BRD vs spec conflict (`test.fixme('conflict: ...')`, "Ask the BRD owner / API team") | yes |
-| **NOT A BUG** (rate limit, environment, OTP mail, session, test data, test code) | no |
+| **NOT A BUG** (rate limit, environment, anything about mails: OTP mail not received, mailbox / IMAP problem, request that should send the mail refused; missing settings, session, test data, test code) | no |
 | flaky (passed on retry), other skips | no |
+
+**Held for you.** A timeout or a missing record often goes away on a re-run, so one failure is no
+proof of an API bug. These are not raised; the triage shows them with
+`Jira: not raised automatically: re-run first`, the run ends with the list, and the mail lists them
+under *Held for you*. Re-run them; if they still fail and you think it is a bug, raise them yourself:
+
+```bash
+npm run jira:raise -- --test AUDIT-API-014              # one test
+npm run jira:raise -- --test AUDIT-API-014,USERS-API-020  # several
+```
 
 **Turn it on** in `.env` (or as CI secrets):
 
@@ -154,6 +165,8 @@ setting is wrong, the run says so and carries on: Jira never fails a test run.
 | `npm run jira:raise -- --dry-run` | what the last run would raise (from `reports/triage.json`) |
 | `npm run jira:raise` | raise them now (e.g. with `JIRA_AUTO_RAISE=off`, after looking at the triage) |
 | `npm run jira:raise -- --max 30` | the same, with a higher cap for this time |
+| `npm run jira:raise -- --test <ID,ID>` | raise only these tests from the last triage, held ones included (your decision) |
+| `npm run jira:raise -- --include-held` | raise everything, held ones included |
 
 ### The list of raised bugs
 
