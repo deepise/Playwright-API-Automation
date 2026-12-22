@@ -2,7 +2,7 @@
 
 Domain-agnostic API test framework. Claude **generates and updates** Playwright `.spec.ts` API tests locally; CI **only executes** them.
 
-> Build in progress: Phases 1–4 (config, source fetching, spec fixtures + auth, generation) are done. See README "Build status". CI arrives in Phase 5.
+> All 5 phases are done. CI: `.github/workflows/api-tests.yml` (push / PR / manual) and `api-tests-scheduled.yml` (hours from the `SCHEDULE_TIMES_IST` variable); `docs/9-ci.md`. CI never fetches or generates.
 
 ## Generating and updating tests
 

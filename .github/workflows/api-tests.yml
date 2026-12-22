@@ -1,0 +1,201 @@
+# API tests: CI only EXECUTES the committed tests. Fetching the spec / BRD and generating tests are
+# local-only (scripts refuse to run in CI). See docs/9-ci.md.
+#
+# Triggers
+#   push to main / pull request    suite from the repository variable PUSH_SUITE (default smoke)
+#   Run workflow (manual)          choose suite, module, grep, environment, workers, Jira and mail
+#   schedule                       api-tests-scheduled.yml calls this workflow at the hours in
+#                                  SCHEDULE_TIMES_IST with SCHEDULE_SUITE
+#
+# Secrets: one GitHub Environment per test environment (dev, stage, ...), each with a secret
+# ENV_FILE holding the whole .env for it (see .env.example). Optional repository variables:
+# PUSH_SUITE, DEFAULT_ENVIRONMENT, WORKERS, JIRA_AUTO_RAISE, MAIL_NOTIFY.
+name: API tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'tests/**'
+      - 'config/**'
+      - 'src/**'
+      - 'playwright.config.ts'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/api-tests*.yml'
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: 'Which tests'
+        type: choice
+        default: full
+        options: [full, full-with-slow, smoke, regression, security, e2e, auth, slow]
+      module:
+        description: 'Only this module (folder under tests/api and tests/e2e), e.g. approvals. Empty = all'
+        type: string
+        default: ''
+      grep:
+        description: 'Only tests whose title matches (replaces the suite tag filter), e.g. APPROVALS-API-053 or @negative'
+        type: string
+        default: ''
+      environment:
+        description: 'GitHub Environment with the ENV_FILE secret (dev, stage, ...)'
+        type: string
+        default: dev
+      workers:
+        description: 'Parallel workers (empty = WORKERS variable or 2)'
+        type: string
+        default: ''
+      jira:
+        description: 'Raise Jira issues for failures'
+        type: choice
+        default: 'on'
+        options: ['on', dry-run, 'off']
+      mail:
+        description: 'Mail the run summary'
+        type: choice
+        default: raised
+        options: [raised, failures, always, 'off']
+  workflow_call:
+    inputs:
+      suite: { type: string, default: full }
+      module: { type: string, default: '' }
+      grep: { type: string, default: '' }
+      environment: { type: string, default: '' }
+      workers: { type: string, default: '' }
+      jira: { type: string, default: '' }
+      mail: { type: string, default: '' }
+      trigger: { type: string, default: '' }
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify specs (offline)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # verify needs no secrets: the profile name and a placeholder URL are enough.
+      APP_PROFILE: ${{ vars.APP_PROFILE || 'banking' }}
+      BASE_API_URL: https://ci-verify.invalid
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run verify
+
+  test:
+    name: Run ${{ inputs.suite || (github.event_name == 'pull_request' || github.event_name == 'push') && (vars.PUSH_SUITE || 'smoke') || 'full' }} on ${{ inputs.environment || vars.DEFAULT_ENVIRONMENT || 'dev' }}
+    needs: verify
+    # Pull requests from forks get no secrets: they only run verify.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    environment: ${{ inputs.environment || vars.DEFAULT_ENVIRONMENT || 'dev' }}
+    # One run per environment at a time: runs share the OTP mailbox and the test data.
+    concurrency:
+      group: api-tests-${{ inputs.environment || vars.DEFAULT_ENVIRONMENT || 'dev' }}
+      cancel-in-progress: false
+    env:
+      SUITE: ${{ inputs.suite || (github.event_name == 'pull_request' || github.event_name == 'push') && (vars.PUSH_SUITE || 'smoke') || 'full' }}
+      MODULE: ${{ inputs.module }}
+      GREP: ${{ inputs.grep }}
+      WORKERS: ${{ inputs.workers || vars.WORKERS || '2' }}
+      # A pull request's failures may come from its own unmerged test changes: never raise or mail them.
+      JIRA_AUTO_RAISE: ${{ github.event_name == 'pull_request' && 'dry-run' || inputs.jira || vars.JIRA_AUTO_RAISE || 'on' }}
+      MAIL_NOTIFY: ${{ github.event_name == 'pull_request' && 'off' || inputs.mail || vars.MAIL_NOTIFY || 'raised' }}
+      TRIGGER: ${{ inputs.trigger || github.event_name }}
+      ENV_NAME: ${{ inputs.environment || vars.DEFAULT_ENVIRONMENT || 'dev' }}
+      FORCE_COLOR: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+
+      - name: Write .env from the ENV_FILE secret
+        env:
+          ENV_FILE: ${{ secrets.ENV_FILE }}
+        run: |
+          if [ -z "$ENV_FILE" ]; then
+            echo "::error::Secret ENV_FILE is missing in the GitHub Environment '$ENV_NAME'. See docs/9-ci.md."
+            exit 1
+          fi
+          printf '%s\n' "$ENV_FILE" > .env
+          # Values set by the workflow (JIRA_AUTO_RAISE, MAIL_NOTIFY, ...) win over .env: dotenv never overrides.
+          npm run config:check
+
+      - name: Run tests
+        id: run
+        run: |
+          set -u
+          args=()
+          case "$SUITE" in
+            full)           args+=(--grep-invert @slow) ;;
+            full-with-slow) ;;
+            smoke)          args+=(--grep @smoke --grep-invert @slow) ;;
+            regression)     args+=(--grep @regression --grep-invert @slow) ;;
+            security)       args+=(--grep @security --grep-invert @slow) ;;
+            e2e)            args+=(--project=e2e --grep-invert @slow) ;;
+            auth)           args+=(--project=auth --grep-invert @slow) ;;
+            slow)           args+=(--grep '@scheduled|@slow') ;;
+            *) echo "::error::Unknown suite '$SUITE' (full, full-with-slow, smoke, regression, security, e2e, auth, slow)"; exit 1 ;;
+          esac
+          if [ -n "$GREP" ]; then
+            # The title filter replaces the suite's tag filter (Playwright takes one --grep).
+            filtered=(); skip=0
+            for a in "${args[@]}"; do
+              if [ $skip = 1 ]; then skip=0; continue; fi
+              if [ "$a" = --grep ]; then skip=1; continue; fi
+              filtered+=("$a")
+            done
+            args=("${filtered[@]}" --grep "$GREP")
+          fi
+          if [ -n "$MODULE" ]; then
+            if ! [[ "$MODULE" =~ ^[a-z0-9_-]+$ ]]; then echo "::error::module must be a folder name like approvals"; exit 1; fi
+            if [ ! -d "tests/api/$MODULE" ] && [ ! -d "tests/e2e/$MODULE" ]; then echo "::error::no tests/api/$MODULE or tests/e2e/$MODULE"; exit 1; fi
+            args+=("tests/(api|e2e)/$MODULE/")
+          fi
+          if ! [[ "$WORKERS" =~ ^[0-9]+$ ]]; then echo "::error::workers must be a number"; exit 1; fi
+          echo "Trigger: $TRIGGER | suite: $SUITE | module: ${MODULE:-all} | grep: ${GREP:--} | workers: $WORKERS | Jira: $JIRA_AUTO_RAISE | mail: $MAIL_NOTIFY"
+          echo "npx playwright test ${args[*]} --workers=$WORKERS"
+          npx playwright test "${args[@]}" --workers="$WORKERS"
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### API tests: $SUITE${MODULE:+ (module $MODULE)}${GREP:+ (grep $GREP)}"
+            echo "Trigger \`$TRIGGER\`, environment \`$ENV_NAME\`, Jira \`$JIRA_AUTO_RAISE\`, mail \`$MAIL_NOTIFY\`."
+            echo
+            if [ -f reports/triage.md ]; then cat reports/triage.md; else echo "No triage written (the run did not reach the reporter)."; fi
+            if [ -f reports/jira.json ]; then echo; echo '<details><summary>Jira results (reports/jira.json)</summary>'; echo; echo '```json'; cat reports/jira.json; echo '```'; echo '</details>'; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload reports and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: api-test-reports-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 30
+          if-no-files-found: warn
+          path: |
+            reports/html/
+            reports/results.json
+            reports/triage.md
+            reports/triage.json
+            reports/jira.json
+            reports/mail.json
+            logs/
+
+      - name: Remove .env
+        if: always()
+        run: rm -f .env

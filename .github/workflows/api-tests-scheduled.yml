@@ -1,0 +1,79 @@
+# Scheduled API test runs, at the hours you choose WITHOUT editing this file.
+#
+# Repository variables (Settings > Secrets and variables > Actions > Variables):
+#   SCHEDULE_TIMES_IST   hours to run, IST, on the hour, comma-separated: e.g. 02:00 or 02:00,14:00.
+#                        Empty or missing: no scheduled runs.
+#   SCHEDULE_SUITE       full (default) | full-with-slow | smoke | regression | security | e2e | auth | slow
+#   SCHEDULE_ENVIRONMENT GitHub Environment to test (default: DEFAULT_ENVIRONMENT, else dev)
+#   SCHEDULE_MODULE      optional: only this module
+#
+# GitHub cron times are fixed in the file, so there is one trigger per hour; a run only starts at
+# the hours in SCHEDULE_TIMES_IST (the others show as skipped and use no runner minutes).
+# GitHub may start a scheduled run some minutes late, and pauses schedules in a repository with no
+# commits for 60 days. Jira and mail: the JIRA_AUTO_RAISE / MAIL_NOTIFY variables (default on / raised).
+name: API tests (scheduled)
+
+on:
+  schedule:
+    - cron: '30 18 * * *'   # 00:00 IST
+    - cron: '30 19 * * *'   # 01:00 IST
+    - cron: '30 20 * * *'   # 02:00 IST
+    - cron: '30 21 * * *'   # 03:00 IST
+    - cron: '30 22 * * *'   # 04:00 IST
+    - cron: '30 23 * * *'   # 05:00 IST
+    - cron: '30 0 * * *'   # 06:00 IST
+    - cron: '30 1 * * *'   # 07:00 IST
+    - cron: '30 2 * * *'   # 08:00 IST
+    - cron: '30 3 * * *'   # 09:00 IST
+    - cron: '30 4 * * *'   # 10:00 IST
+    - cron: '30 5 * * *'   # 11:00 IST
+    - cron: '30 6 * * *'   # 12:00 IST
+    - cron: '30 7 * * *'   # 13:00 IST
+    - cron: '30 8 * * *'   # 14:00 IST
+    - cron: '30 9 * * *'   # 15:00 IST
+    - cron: '30 10 * * *'   # 16:00 IST
+    - cron: '30 11 * * *'   # 17:00 IST
+    - cron: '30 12 * * *'   # 18:00 IST
+    - cron: '30 13 * * *'   # 19:00 IST
+    - cron: '30 14 * * *'   # 20:00 IST
+    - cron: '30 15 * * *'   # 21:00 IST
+    - cron: '30 16 * * *'   # 22:00 IST
+    - cron: '30 17 * * *'   # 23:00 IST
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    if: >-
+      (github.event.schedule == '30 18 * * *' && contains(vars.SCHEDULE_TIMES_IST, '00:00')) ||
+      (github.event.schedule == '30 19 * * *' && contains(vars.SCHEDULE_TIMES_IST, '01:00')) ||
+      (github.event.schedule == '30 20 * * *' && contains(vars.SCHEDULE_TIMES_IST, '02:00')) ||
+      (github.event.schedule == '30 21 * * *' && contains(vars.SCHEDULE_TIMES_IST, '03:00')) ||
+      (github.event.schedule == '30 22 * * *' && contains(vars.SCHEDULE_TIMES_IST, '04:00')) ||
+      (github.event.schedule == '30 23 * * *' && contains(vars.SCHEDULE_TIMES_IST, '05:00')) ||
+      (github.event.schedule == '30 0 * * *' && contains(vars.SCHEDULE_TIMES_IST, '06:00')) ||
+      (github.event.schedule == '30 1 * * *' && contains(vars.SCHEDULE_TIMES_IST, '07:00')) ||
+      (github.event.schedule == '30 2 * * *' && contains(vars.SCHEDULE_TIMES_IST, '08:00')) ||
+      (github.event.schedule == '30 3 * * *' && contains(vars.SCHEDULE_TIMES_IST, '09:00')) ||
+      (github.event.schedule == '30 4 * * *' && contains(vars.SCHEDULE_TIMES_IST, '10:00')) ||
+      (github.event.schedule == '30 5 * * *' && contains(vars.SCHEDULE_TIMES_IST, '11:00')) ||
+      (github.event.schedule == '30 6 * * *' && contains(vars.SCHEDULE_TIMES_IST, '12:00')) ||
+      (github.event.schedule == '30 7 * * *' && contains(vars.SCHEDULE_TIMES_IST, '13:00')) ||
+      (github.event.schedule == '30 8 * * *' && contains(vars.SCHEDULE_TIMES_IST, '14:00')) ||
+      (github.event.schedule == '30 9 * * *' && contains(vars.SCHEDULE_TIMES_IST, '15:00')) ||
+      (github.event.schedule == '30 10 * * *' && contains(vars.SCHEDULE_TIMES_IST, '16:00')) ||
+      (github.event.schedule == '30 11 * * *' && contains(vars.SCHEDULE_TIMES_IST, '17:00')) ||
+      (github.event.schedule == '30 12 * * *' && contains(vars.SCHEDULE_TIMES_IST, '18:00')) ||
+      (github.event.schedule == '30 13 * * *' && contains(vars.SCHEDULE_TIMES_IST, '19:00')) ||
+      (github.event.schedule == '30 14 * * *' && contains(vars.SCHEDULE_TIMES_IST, '20:00')) ||
+      (github.event.schedule == '30 15 * * *' && contains(vars.SCHEDULE_TIMES_IST, '21:00')) ||
+      (github.event.schedule == '30 16 * * *' && contains(vars.SCHEDULE_TIMES_IST, '22:00')) ||
+      (github.event.schedule == '30 17 * * *' && contains(vars.SCHEDULE_TIMES_IST, '23:00'))
+    uses: ./.github/workflows/api-tests.yml
+    with:
+      suite: ${{ vars.SCHEDULE_SUITE || 'full' }}
+      module: ${{ vars.SCHEDULE_MODULE || '' }}
+      environment: ${{ vars.SCHEDULE_ENVIRONMENT || vars.DEFAULT_ENVIRONMENT || 'dev' }}
+      trigger: schedule
+    secrets: inherit

@@ -8,7 +8,7 @@ when something surprises you.
 ## The big picture
 
 ```
-            ON YOUR COMPUTER (local only)                          IN CI (later, Phase 5)
+            ON YOUR COMPUTER (local only)                          IN CI (GitHub Actions)   
  ┌─────────────────────────────────────────────────┐        ┌────────────────────────────┐
  │  Swagger (API spec) ─┐                          │        │                            │
  │                      ├─► Claude Code writes     │  git   │  Playwright runs the       │

@@ -5,10 +5,10 @@ Automated tests for the InsightBox API, written with **Playwright** (TypeScript)
 - **Claude Code writes the tests for you** on your computer, from the API spec (Swagger) and the
   requirements (BRD pages in Confluence).
 - **You review, run and commit** them.
-- **CI only runs** the committed tests (CI setup is Phase 5, next).
+- **CI only runs** the committed tests (GitHub Actions: on push, by hand, on a schedule).
 
-> **Build status:** Phases 1–4 of 5 are done: setup, fetching the spec and BRD, login with email OTP
-> for 4 roles, the auth test suite, and test generation with Claude. **Phase 5 (CI) is next.**
+> **Build status:** all 5 phases are done: setup, fetching the spec and BRD, login with email OTP
+> for 4 roles, the auth test suite, test generation with Claude, and CI (GitHub Actions).
 
 ---
 
@@ -47,6 +47,7 @@ New here? Follow **[docs/1-getting-started.md](docs/1-getting-started.md)** step
 | Run tests and read the report | [5. Running tests and reports](docs/5-running-tests-and-reports.md) |
 | Look up an `.env` variable or a profile setting | [6. Configuration](docs/6-configuration.md) |
 | Fix an error | [7. Troubleshooting](docs/7-troubleshooting.md) |
+| Run the tests in CI (GitHub Actions: by hand, on a schedule, on push) | [9. CI](docs/9-ci.md) |
 | Change the framework itself | [8. Internals](docs/8-internals.md) |
 
 ---
@@ -56,7 +57,7 @@ New here? Follow **[docs/1-getting-started.md](docs/1-getting-started.md)** step
 ```
  Swagger spec ─┐                                        ┌─► npm run test:ci  ─► HTML report
                ├─► Claude Code ─► tests/*.spec.ts ─► git┤
- Confluence BRD┘   (on your PC)    (you review)         └─► CI (Phase 5)
+ Confluence BRD┘   (on your PC)    (you review)         └─► CI (GitHub Actions)
 ```
 
 1. **Before tests run**, every role (SuperAdmin, SalesHead, Sales Manager, Sales Executive) logs in
