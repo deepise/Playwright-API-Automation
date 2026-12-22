@@ -227,9 +227,16 @@ The HTML version shows the same as a table, with links to the issues and to the 
 By default:
 - it goes to the **Confluence e-mail** (`CONFLUENCE_EMAIL`), or to `MAIL_TO` if you set it
   (comma-separated);
-- it is sent through the **OTP mailbox account**: the SMTP server comes from `IMAP_HOST`
-  (`imap.gmail.com` → `smtp.gmail.com`), and the login from `IMAP_USER` / `IMAP_PASSWORD` (the app
-  password). Use `SMTP_*` only for another mail server.
+- it is sent **from the Confluence e-mail** too (`CONFLUENCE_EMAIL`, or `MAIL_FROM`), a
+  Microsoft 365 account, in one of two ways:
+
+| Way | What you set | Notes |
+|---|---|---|
+| SMTP (`smtp.office365.com:587`, the default) | `SMTP_PASSWORD`: that account's password | Many Microsoft 365 tenants turn the SMTP password login off. Then the mail fails with *SMTP AUTH / basic authentication is disabled*: ask IT to enable SMTP AUTH for that mailbox, or use Graph. |
+| Microsoft Graph | `MAIL_GRAPH_TENANT_ID`, `MAIL_GRAPH_CLIENT_ID`, `MAIL_GRAPH_CLIENT_SECRET` | Microsoft's supported way for automated mail. IT creates an app registration (Entra ID) with the **application** permission `Mail.Send` and admin consent, and gives you the three values. Used automatically when they are set. |
+
+  To send from the OTP mailbox as before, set `MAIL_FROM` to `IMAP_USER`'s address: its
+  provider's SMTP and `IMAP_PASSWORD` are then used.
 
 `npm run config:check` shows whether mail is ready.
 

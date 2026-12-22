@@ -89,9 +89,11 @@ See [5. Running tests: mail](5-running-tests-and-reports.md#run-summary-by-mail)
 |---|---|
 | `MAIL_NOTIFY` | `off` (default), `raised` (when Jira issues were raised or are open), `failures`, `always` |
 | `MAIL_TO` | recipients, comma-separated. Empty: `CONFLUENCE_EMAIL` |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE` | mail server. Empty host: from `IMAP_HOST` (`imap.x` → `smtp.x`); port 465, secure |
-| `SMTP_USER`, `SMTP_PASSWORD` | Empty: `IMAP_USER`, `IMAP_PASSWORD` (the OTP mailbox's app password) |
-| `MAIL_FROM` | sender. Empty: the SMTP user |
+| `MAIL_FROM` | sender. Empty: `CONFLUENCE_EMAIL` (else `IMAP_USER`) |
+| `MAIL_TRANSPORT` | `auto` (default: `graph` when the `MAIL_GRAPH_*` values are set, else `smtp`), `smtp`, `graph` |
+| `SMTP_PASSWORD` | the sender account's password (SMTP). Not needed with Graph, or when the sender is `IMAP_USER` (then `IMAP_PASSWORD`) |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER` | leave empty. Defaults: Microsoft 365 `smtp.office365.com`, 587 STARTTLS, user = sender; if the sender is `IMAP_USER`: `imap.x` → `smtp.x`, 465 TLS |
+| `MAIL_GRAPH_TENANT_ID`, `MAIL_GRAPH_CLIENT_ID`, `MAIL_GRAPH_CLIENT_SECRET` | Microsoft Graph instead of SMTP: an Entra app with the application permission `Mail.Send` (admin consent). Sends as `MAIL_FROM` |
 
 ### Logging (optional)
 

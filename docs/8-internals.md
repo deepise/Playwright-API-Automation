@@ -143,8 +143,12 @@ After `raiseToJira()`, the triage reporter calls `notifyRun(report, { mode, resu
 `shouldSend()` applies `MAIL_NOTIFY`: `raised` = any raised / open / would-raise result,
 `failures` = also any failed test, `always`. `buildRunMail()` groups the Jira results by module
 (taken from the test's folder) and renders a subject, plain text and HTML (escaped). The mail goes
-out through nodemailer. `mailEnv()` falls back to `CONFLUENCE_EMAIL` for the recipient, to
-`smtp.<IMAP_HOST minus imap.>` for the server, and to `IMAP_USER` / `IMAP_PASSWORD` for the login.
+out through nodemailer (SMTP) or Microsoft Graph (`sendGraph()`: client-credentials token, then
+`POST /users/{sender}/sendMail`). `mailEnv()`: recipient and sender default to `CONFLUENCE_EMAIL`;
+`transport` is `graph` when `MAIL_GRAPH_*` is set; SMTP defaults to `smtp.office365.com:587`
+STARTTLS with the sender as user, or, when the sender is `IMAP_USER`, to
+`smtp.<IMAP_HOST minus imap.>:465` with `IMAP_PASSWORD`. `explain()` turns Microsoft's usual
+refusals (5.7.139 SMTP AUTH disabled, SendAsDenied, Graph access denied) into what to do.
 It never throws into the run. `scripts/notify.ts`: `--test`, `--preview`, or re-send from
 `reports/triage.json` + `reports/jira.json` (only if `jira.json` is from the same run).
 

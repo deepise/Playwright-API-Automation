@@ -100,14 +100,73 @@ export function buildRunMail(report: TriageReport, jira?: JiraRun) {
   return { subject, text: t.join('\n'), html: h.join('\n') };
 }
 
-async function send(mail: { subject: string; text: string; html: string }) {
-  const env = mailEnv();
+type Mail = { subject: string; text: string; html: string };
+
+/** How the mail goes out, for messages: "Microsoft Graph" or "SMTP host:port". */
+export function mailRoute(env = mailEnv()): string {
+  return env.transport === 'graph' ? 'Microsoft Graph' : `SMTP ${env.smtp.host}:${env.smtp.port}${env.smtp.secure ? ' (TLS)' : ' (STARTTLS)'}`;
+}
+
+/** Microsoft's usual refusals, in plain words. */
+function explain(message: string): string {
+  if (/5\.7\.139|SmtpClientAuthentication is disabled|basic authentication is disabled|Authentication unsuccessful/i.test(message)) {
+    return `${message} | Microsoft 365 refused the SMTP password login (SMTP AUTH or basic authentication is off for this mailbox or tenant). Ask IT to enable SMTP AUTH for the sender, or use Microsoft Graph (MAIL_GRAPH_*, docs/6-configuration.md).`;
+  }
+  if (/5\.7\.60|SendAsDenied|not allowed to send as/i.test(message)) {
+    return `${message} | SMTP_USER may not send as MAIL_FROM: use the same address for both, or get "Send As" rights.`;
+  }
+  if (/ErrorAccessDenied|Access is denied|Authorization_RequestDenied/i.test(message)) {
+    return `${message} | The Graph app needs the application permission Mail.Send with admin consent (and may be limited to some mailboxes by an access policy).`;
+  }
+  return message;
+}
+
+async function sendSmtp(env: ReturnType<typeof mailEnv>, mail: Mail) {
   const transport = nodemailer.createTransport({
     host: env.smtp.host, port: env.smtp.port, secure: env.smtp.secure,
+    requireTLS: !env.smtp.secure, // port 587: STARTTLS, never plain text
     auth: { user: env.smtp.user, pass: env.smtp.password },
     connectionTimeout: 20_000,
   });
   await transport.sendMail({ from: env.from, to: env.to.join(', '), subject: mail.subject, text: mail.text, html: mail.html });
+}
+
+/** Microsoft Graph: app-only token (client credentials), then POST /users/{sender}/sendMail. */
+async function sendGraph(env: ReturnType<typeof mailEnv>, mail: Mail) {
+  const { tenantId, clientId, clientSecret } = env.graph;
+  const tokenRes = await fetch(`https://login.microsoftonline.com/${encodeURIComponent(tenantId)}/oauth2/v2.0/token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'client_credentials', client_id: clientId, client_secret: clientSecret, scope: 'https://graph.microsoft.com/.default' }),
+    signal: AbortSignal.timeout(20_000),
+  });
+  const token = (await tokenRes.json().catch(() => ({}))) as { access_token?: string; error?: string; error_description?: string };
+  if (!tokenRes.ok || !token.access_token) {
+    throw new Error(`Microsoft sign-in for the Graph app failed (${tokenRes.status}): ${token.error ?? ''} ${(token.error_description ?? '').split('\n')[0]}`.trim());
+  }
+  const res = await fetch(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(env.from)}/sendMail`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token.access_token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      message: { subject: mail.subject, body: { contentType: 'HTML', content: mail.html }, toRecipients: env.to.map((address) => ({ emailAddress: { address } })) },
+      saveToSentItems: true,
+    }),
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (res.status !== 202 && !res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: { code?: string; message?: string } };
+    throw new Error(`Graph sendMail -> ${res.status}: ${body.error?.code ?? ''} ${body.error?.message ?? ''}`.trim());
+  }
+}
+
+async function send(mail: Mail) {
+  const env = mailEnv();
+  try {
+    if (env.transport === 'graph') await sendGraph(env, mail);
+    else await sendSmtp(env, mail);
+  } catch (e) {
+    throw new Error(explain((e as Error).message.split('\n')[0]!));
+  }
   return env.to;
 }
 
@@ -146,11 +205,11 @@ export async function notifyRun(report: TriageReport, jira: JiraRun | undefined,
   const mail = buildRunMail(report, jira);
   try {
     const to = await send(mail);
-    record({ sent: true, subject: mail.subject, recipients: to.length });
+    record({ sent: true, subject: mail.subject, recipients: to.length, via: mailRoute(env) });
     log(`\nMail: run summary sent to ${to.length} recipient(s): "${mail.subject}"`);
   } catch (e) {
     const error = (e as Error).message.split('\n')[0]!;
-    record({ sent: false, subject: mail.subject, error });
+    record({ sent: false, subject: mail.subject, via: mailRoute(env), error });
     log(`\nMail: sending failed: ${error}`);
   }
 }

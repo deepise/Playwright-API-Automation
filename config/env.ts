@@ -163,8 +163,9 @@ export const jiraEnv = cached('jira', () => {
 /**
  * Mail summary after a test run (which Jira issues were raised, per module).
  * MAIL_NOTIFY=off (default) | raised (only when Jira issues were raised or are still open) |
- * failures (any failed test) | always. Defaults: to the Confluence e-mail, sent through the OTP
- * mailbox account (SMTP host derived from IMAP_HOST, same user and app password).
+ * failures (any failed test) | always. Defaults: to and FROM the Confluence e-mail, via Microsoft 365
+ * SMTP (smtp.office365.com:587, SMTP_PASSWORD) or Microsoft Graph when MAIL_GRAPH_* is set. A
+ * sender equal to IMAP_USER uses the OTP mailbox's provider and IMAP_PASSWORD.
  */
 export const mailEnv = cached('mail', () => {
   const e = parseGroup('mail', {
@@ -175,31 +176,58 @@ export const mailEnv = cached('mail', () => {
       .transform((v) => (v === 'on' ? 'raised' : v)),
     MAIL_TO: z.string().trim().optional(),
     MAIL_FROM: z.string().trim().optional(),
+    MAIL_TRANSPORT: z.enum(['auto', 'smtp', 'graph'], { message: 'must be auto, smtp or graph' }).default('auto'),
     SMTP_HOST: z.string().trim().optional(),
-    SMTP_PORT: int(465),
-    SMTP_SECURE: bool(true),
+    SMTP_PORT: z.coerce.number().int().positive().optional(),
+    SMTP_SECURE: z.enum(['true', 'false', '1', '0']).optional().transform((v) => (v === undefined ? undefined : v === 'true' || v === '1' ? 'true' : 'false')),
     SMTP_USER: z.string().trim().optional(),
     SMTP_PASSWORD: z.string().optional(),
+    MAIL_GRAPH_TENANT_ID: z.string().trim().optional(),
+    MAIL_GRAPH_CLIENT_ID: z.string().trim().optional(),
+    MAIL_GRAPH_CLIENT_SECRET: z.string().optional(),
   });
-  const imapHost = process.env.IMAP_HOST?.trim();
-  const host = e.SMTP_HOST ?? (imapHost && /^imap\./i.test(imapHost) ? imapHost.replace(/^imap\./i, 'smtp.') : undefined);
-  const user = e.SMTP_USER ?? (process.env.IMAP_USER?.trim() || undefined);
-  const password = e.SMTP_PASSWORD ?? (process.env.IMAP_PASSWORD || undefined);
-  const to = (e.MAIL_TO ?? process.env.CONFLUENCE_EMAIL ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  const env = process.env;
+  const imapUser = env.IMAP_USER?.trim() || undefined;
+  // Sender: MAIL_FROM, else the Confluence account's e-mail, else the OTP mailbox.
+  const from = e.MAIL_FROM || env.CONFLUENCE_EMAIL?.trim() || imapUser || '';
+  const viaImapAccount = !!from && !!imapUser && from.toLowerCase() === imapUser.toLowerCase();
+
+  const graph = { tenantId: e.MAIL_GRAPH_TENANT_ID ?? '', clientId: e.MAIL_GRAPH_CLIENT_ID ?? '', clientSecret: e.MAIL_GRAPH_CLIENT_SECRET ?? '' };
+  const graphSet = !!(graph.tenantId || graph.clientId || graph.clientSecret);
+  const transport: 'smtp' | 'graph' = e.MAIL_TRANSPORT === 'auto' ? (graphSet ? 'graph' : 'smtp') : e.MAIL_TRANSPORT;
+
+  // SMTP defaults. The OTP mailbox itself: its provider's SMTP (imap.x -> smtp.x, 465 TLS) and its
+  // login. Any other sender (the Confluence account): Microsoft 365, smtp.office365.com:587 STARTTLS,
+  // logging in as the sender with SMTP_PASSWORD.
+  const imapHost = env.IMAP_HOST?.trim();
+  const host = e.SMTP_HOST ?? (viaImapAccount ? (imapHost && /^imap\./i.test(imapHost) ? imapHost.replace(/^imap\./i, 'smtp.') : undefined) : 'smtp.office365.com');
+  const port = e.SMTP_PORT ?? (e.SMTP_SECURE === 'true' || (e.SMTP_SECURE === undefined && viaImapAccount) ? 465 : 587);
+  const secure = e.SMTP_SECURE !== undefined ? e.SMTP_SECURE === 'true' : port === 465;
+  const user = e.SMTP_USER ?? (from || undefined);
+  const password = e.SMTP_PASSWORD ?? (viaImapAccount ? env.IMAP_PASSWORD || undefined : undefined);
+
+  const to = (e.MAIL_TO ?? env.CONFLUENCE_EMAIL ?? '').split(',').map((s) => s.trim()).filter(Boolean);
   const badTo = to.filter((a) => !z.string().email().safeParse(a).success);
   const missing = [
     !to.length && 'MAIL_TO (or CONFLUENCE_EMAIL)',
     badTo.length && `MAIL_TO: not an e-mail address: ${badTo.length} entr${badTo.length === 1 ? 'y' : 'ies'}`,
-    !host && 'SMTP_HOST (or an IMAP_HOST starting with "imap.")',
-    !user && 'SMTP_USER (or IMAP_USER)',
-    !password && 'SMTP_PASSWORD (or IMAP_PASSWORD)',
+    !from && 'MAIL_FROM (or CONFLUENCE_EMAIL)',
+    ...(transport === 'graph'
+      ? [!graph.tenantId && 'MAIL_GRAPH_TENANT_ID', !graph.clientId && 'MAIL_GRAPH_CLIENT_ID', !graph.clientSecret && 'MAIL_GRAPH_CLIENT_SECRET']
+      : [
+          !host && 'SMTP_HOST',
+          !user && 'SMTP_USER',
+          !password && (viaImapAccount ? 'SMTP_PASSWORD (or IMAP_PASSWORD)' : `SMTP_PASSWORD (the password of ${user ? 'the sender account' : 'SMTP_USER'})`),
+        ]),
   ].filter(Boolean) as string[];
   return {
     when: e.MAIL_NOTIFY,
     missing,
     to,
-    from: e.MAIL_FROM ?? user ?? '',
-    smtp: { host: host ?? '', port: e.SMTP_PORT, secure: e.SMTP_SECURE, user: user ?? '', password: password ?? '' },
+    from,
+    transport,
+    smtp: { host: host ?? '', port, secure, user: user ?? '', password: password ?? '' },
+    graph,
   };
 });
 

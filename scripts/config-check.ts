@@ -3,7 +3,9 @@
  * Shows which env groups are configured and loads/validates the active app profile.
  * Prints variable NAMES and problems only, never values.
  */
-import { authEnv, confluenceEnv, jiraEnv, mailEnv, missingRoleEnv, otpEnv, roleEnvVars, runtimeEnv, swaggerEnv } from '../config/env';
+import fs from 'node:fs';
+import path from 'node:path';
+import { ROOT_DIR, authEnv, confluenceEnv, jiraEnv, mailEnv, missingRoleEnv, otpEnv, roleEnvVars, runtimeEnv, swaggerEnv } from '../config/env';
 import { loadAppProfile } from '../src/core/config/app-profile';
 import { detectCi } from './lib/ci-guard';
 
@@ -15,13 +17,53 @@ const groups: Array<[string, () => unknown, string]> = [
   ['otp', otpEnv, 'test runs + session:refresh (OTP mailbox or static OTP)'],
 ];
 
+/**
+ * Common .env mistakes, reported by key name and line number only (never a value):
+ * a key set twice (the LAST one wins), an unquoted value starting with # or containing " #"
+ * (the rest is read as a comment), a line that is not KEY=value.
+ */
+function dotenvProblems(): string[] {
+  const file = process.env.CONFIG_CHECK_DOTENV ?? path.join(ROOT_DIR, '.env');
+  if (!fs.existsSync(file)) return [];
+  const seen = new Map<string, number[]>();
+  const out: string[] = [];
+  fs.readFileSync(file, 'utf8').split(/\r?\n/).forEach((raw, n) => {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) return;
+    const m = line.match(/^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/);
+    if (!m) {
+      out.push(`line ${n + 1}: not KEY=value (a key with spaces or a missing "="?)`);
+      return;
+    }
+    const [, key, value] = m as unknown as [string, string, string];
+    seen.set(key, [...(seen.get(key) ?? []), n + 1]);
+    const quoted = /^(['"`]).*\1\s*(#.*)?$/.test(value);
+    // dotenv cuts an unquoted value at ANY "#" (ab#cd -> ab).
+    if (!quoted && value.includes('#') && !/^[^#]*\s#/.test(value)) {
+      out.push(`line ${n + 1}: ${key} contains "#", read as a comment from there: put the value in single quotes, e.g. ${key}='...'`);
+    }
+  });
+  for (const [key, lines] of seen) if (lines.length > 1) out.push(`${key} is set ${lines.length} times (lines ${lines.join(', ')}): the LAST one is used; keep one`);
+  return out;
+}
+
 let failures = 0;
-console.log(`CI detected: ${detectCi() ?? 'no'}\n\nEnvironment groups:`);
+console.log(`CI detected: ${detectCi() ?? 'no'}`);
+const envProblems = dotenvProblems();
+if (envProblems.length) console.log(`\n.env problems (names and lines only):\n${envProblems.map((p) => `  WARN     ${p}`).join('\n')}`);
+console.log('\nEnvironment groups:');
+// Groups only the local-only commands use (fetching the spec / BRD): never needed in CI.
+const LOCAL_ONLY = new Set(['swagger', 'confluence']);
+const inCi = !!detectCi();
 for (const [name, load, usedBy] of groups) {
   try {
     load();
     console.log(`  OK       ${name.padEnd(11)} ${usedBy}`);
   } catch (e) {
+    if (inCi && LOCAL_ONLY.has(name)) {
+      console.log(`  n/a      ${name.padEnd(11)} ${usedBy}: not used in CI`);
+      continue;
+    }
     failures++;
     console.log(`  MISSING  ${name.padEnd(11)} ${usedBy}`);
     console.log(String((e as Error).message).split('\n').slice(1, -1).map((l) => `           ${l}`).join('\n'));
@@ -40,9 +82,11 @@ try {
 
 try {
   const m = mailEnv();
-  const what = `MAIL_NOTIFY=${m.when}: run summary to ${m.to.length} recipient(s)`;
+  const sender = process.env.MAIL_FROM?.trim() ? 'MAIL_FROM' : process.env.CONFLUENCE_EMAIL?.trim() ? 'CONFLUENCE_EMAIL' : 'IMAP_USER';
+  const via = m.transport === 'graph' ? 'Microsoft Graph' : `SMTP ${m.smtp.host || '?'}:${m.smtp.port}`;
+  const what = `MAIL_NOTIFY=${m.when}: run summary to ${m.to.length} recipient(s), from ${sender}, via ${via}`;
   if (m.missing.length) console.log(`  ${m.when === 'off' ? 'optional' : 'MISSING '} ${'mail'.padEnd(11)} ${what}\n           needs ${m.missing.join('; ')}`);
-  else console.log(`  OK       ${'mail'.padEnd(11)} ${what} via ${m.smtp.host}:${m.smtp.port} (check: npm run notify -- --test)`);
+  else console.log(`  OK       ${'mail'.padEnd(11)} ${what} (check: npm run notify -- --test)`);
 } catch (e) {
   console.log(`  INVALID  ${'mail'.padEnd(11)} ${String((e as Error).message).split('\n').slice(1, -1).join('; ').trim()}`);
 }
