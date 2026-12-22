@@ -195,6 +195,23 @@ export function classifyFailure(t: TriageInput): FailureTriage {
       ? make('likely-bug', 'server error', `The API crashed on the request that should send the OTP / mail (${s}), so no mail was sent.`, 'Report it to the API team with the request (bug-report text in reports/triage.md): a request must never cause a 5xx.', [c.test, c.claude])
       : make('not-a-bug', 'mail step: request refused', `The request that should send the OTP / mail was refused (${s}), so no mail was sent. Usually the role's username / password or a setting.`, "Check the role's credentials and the settings (config:check), log in again, then re-run.", [c.configCheck, c.freshSession, c.test]);
   }
+  // A role's login / step-up flow failed while getting a session (session setup or a test's login).
+  if (/Could not obtain a \w+ token for role/i.test(msg)) {
+    const s = Number(msg.match(/expected (?:status )?\d{3}[^\n]*?, got (\d{3})/)?.[1] ?? NaN);
+    const step = msg.match(/the (login flow|step-up flow) failed/i)?.[1] ?? 'login flow';
+    if (s >= 500) {
+      return make('likely-bug', 'server error', `The API crashed during the ${step} (${s}).${apiSays}`, 'Report it to the API team with the request and traceId (bug-report text in reports/triage.md): a request must never cause a 5xx.', [c.test, c.claude]);
+    }
+    // The step that failed, e.g. "verify login MFA: expected 200, got 401" (not the response body).
+    const failedStep = msg.match(/^\s*([^\n:]{1,80}):\s*expected (?:status )?\d{3}/m)?.[1] ?? '';
+    if (/verif|otp|mfa|code/i.test(failedStep) && (s === 401 || s === 400 || s === 403)) {
+      return make('not-a-bug', 'environment: OTP code mix-up', `The ${step} read an OTP the API did not accept (${s}): usually a late mail from an earlier login was taken as this one's code, or the code expired.`, 'Not an API bug. Re-run; if it repeats, check that no other run (local or CI) logs in with the same users at the same time.', [c.otpCheck, c.freshSession, c.test]);
+    }
+    if (s === 401 || s === 400) {
+      return make('not-a-bug', 'configuration: role login', `The ${step} was refused (${s}): usually the role's username / password in the settings is wrong or the user is locked.${apiSays}`, "Check the role's credentials (config:check), log in again, then re-run.", [c.configCheck, c.freshSession, c.test]);
+    }
+    return make('needs-review', 'login flow', `The ${step} failed: ${first(msg.split('\n').find((l) => /expected|got|failed/i.test(l) && !/Could not obtain/.test(l)) ?? msg.split('\n')[0]!)}`, 'Open the report (steps.json) or the execution log to see which login step failed.', [c.report, c.freshSession]);
+  }
   // Missing or wrong settings in .env / CI secrets.
   if (/Environment group ".*" is not configured|Credentials for role .* are not configured|must be an email address|needs a real mailbox|needs IMAP_USER to be an email/i.test(msg)) {
     return make('not-a-bug', 'configuration', `A setting is missing or wrong: ${first(msg.split('\n')[0]!)}`, 'Fix the setting in .env (local) or the CI secrets (docs/6-configuration.md), check, then re-run.', [c.configCheck, c.test]);

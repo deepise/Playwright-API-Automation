@@ -204,8 +204,17 @@ interface MailRef {
   uid: number;
   key: string;
   at: number;
+  /** When the mail was written (its Date header), if it has one. A late mail has an old date. */
+  written?: number;
   source?: Buffer;
 }
+
+/**
+ * A mail written this long before our own request cannot be its answer: it is the late mail of an
+ * earlier request (mail can be minutes late) and must never be read as our code. The margin covers
+ * clock differences between the API's mail server and this machine.
+ */
+const WRITTEN_BEFORE_MARGIN_MS = 60_000;
 
 /** The IMAP search used for OTP mails: since yesterday, plus the configured filters. */
 export function otpSearchQuery(s: ImapSettings, recipient?: string, anySubject = false): SearchObject {
@@ -285,7 +294,8 @@ class ImapOtpProvider implements OtpProvider {
       if (uids.length) {
         for await (const msg of client.fetch(uids, { uid: true, internalDate: true, envelope: true, source: withSource }, { uid: true })) {
           const at = msg.internalDate ? new Date(msg.internalDate).getTime() : 0;
-          mails.push({ uid: msg.uid, key: msg.envelope?.messageId ?? `${this.s.IMAP_MAILBOX}:${msg.uid}:${at}`, at, source: msg.source });
+          const written = msg.envelope?.date ? new Date(msg.envelope.date).getTime() : undefined;
+          mails.push({ uid: msg.uid, key: msg.envelope?.messageId ?? `${this.s.IMAP_MAILBOX}:${msg.uid}:${at}`, at, written: Number.isFinite(written) ? written : undefined, source: msg.source });
         }
       }
       return { mails, client, done };
@@ -338,6 +348,12 @@ class ImapOtpProvider implements OtpProvider {
             const consumed = readConsumed();
             const fresh = mails.filter((m) => !snapshot.has(m.key) && !consumed[m.key] && m.source).sort((a, b) => a.at - b.at);
             for (const m of fresh) {
+              if (m.written !== undefined && sentAt.t && m.written < sentAt.t - WRITTEN_BEFORE_MARGIN_MS) {
+                // An earlier request's late mail: set it aside so nobody reads it as their code.
+                log.warn(`${label}: set aside a late mail written ${Math.round((sentAt.t - m.written) / 1000)} s before this request (an earlier request's code)`);
+                markConsumed(m.key);
+                continue;
+              }
               const parsed = await simpleParser(m.source!);
               const text = parsed.text || (typeof parsed.html === 'string' ? parsed.html.replace(/<[^>]+>/g, ' ') : '');
               const hit = pattern
