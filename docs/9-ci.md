@@ -19,9 +19,12 @@ Two workflow files in `.github/workflows/`:
 GitHub: **Settings → Environments → New environment**, name it `dev` (one per test environment:
 `dev`, `stage`, ...). In it, add each `.env` value under **the same name**, as an
 **environment secret** (passwords, tokens, user names, e-mail addresses) or an **environment
-variable** (everything else). There is no `.env` in CI: the run passes every secret and variable
-it can see to the tests under its own name (`scripts/ci-env.ts`; the run's log lists the names it
-passed, never the values). A name added later is picked up without changing the workflow.
+variable** (everything else). There is no `.env` in CI: the run passes every variable, and every
+secret in the list below, to the tests under its own name (`scripts/ci-env.ts`; the run's log lists
+the names it passed, never the values). A new **variable** is picked up by itself. A new **secret**
+also needs one line in `.github/workflows/api-tests.yml` (`SECRET__<NAME>: ${{ secrets.<NAME> }}`
+in the step *Load settings*): GitHub blocks a workflow that hands over all secrets at once as
+possibly malicious, so each secret is named there.
 
 Values that are the same for every environment (e.g. the Jira project) can be set once at
 repository level instead (**Settings → Secrets and variables → Actions**); an environment's own

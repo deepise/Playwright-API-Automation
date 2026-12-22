@@ -2,7 +2,8 @@
  * CI only: turn the GitHub Actions variables and secrets of the run into environment variables for
  * the next steps, under their own names (BASE_API_URL, IMAP_PASSWORD, ...), so CI needs no .env.
  *
- * Input (set by the workflow): CI_VARS_JSON = toJSON(vars), CI_SECRETS_JSON = toJSON(secrets).
+ * Input (set by the workflow): CI_VARS_JSON = toJSON(vars) (all variables: not secret), and each
+ * secret the tests use as SECRET__<NAME> = secrets.<NAME> (named one by one).
  * Output: appended to $GITHUB_ENV. Secrets win over variables of the same name. Skipped: GitHub's
  * own names (GITHUB_*, ACTIONS_*, RUNNER_*), names the workflow sets itself (CI_KEEP, e.g.
  * JIRA_AUTO_RAISE / MAIL_NOTIFY chosen per run), and the workflow's control variables
@@ -12,6 +13,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 
 const CI_CONTROL = /^(SCHEDULE_[A-Z_]+|PUSH_SUITE|DEFAULT_ENVIRONMENT|WORKERS)$/;
+const SECRET_PREFIX = 'SECRET__';
 const GITHUB_OWN = /^(GITHUB_|ACTIONS_|RUNNER_)/i; // incl. the built-in github_token
 
 function parse(name: string): Record<string, string> {
@@ -30,7 +32,13 @@ function main() {
   if (!out) throw new Error('GITHUB_ENV is not set: this script only runs inside GitHub Actions.');
   const keep = new Set((process.env.CI_KEEP ?? '').split(',').map((s) => s.trim()).filter(Boolean));
   const vars = parse('CI_VARS_JSON');
-  const secrets = parse('CI_SECRETS_JSON');
+  // Secrets are named one by one in the workflow as SECRET__<NAME> (never all secrets at once:
+  // GitHub treats handing over all secrets as a possible exfiltration and blocks the workflow).
+  const secrets = Object.fromEntries(
+    Object.entries(process.env)
+      .filter(([k, v]) => k.startsWith(SECRET_PREFIX) && typeof v === 'string')
+      .map(([k, v]) => [k.slice(SECRET_PREFIX.length), v as string]),
+  );
 
   const exported: string[] = [];
   const skipped: string[] = [];

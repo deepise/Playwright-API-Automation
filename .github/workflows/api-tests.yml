@@ -122,13 +122,42 @@ jobs:
           cache: npm
       - run: npm ci
 
-      # Every GitHub variable and secret (repository + this environment) becomes an environment
-      # variable of the same name: BASE_API_URL, IMAP_PASSWORD, ... No .env file in CI.
+      # Every GitHub variable (repository + this environment) and each secret named below becomes an
+      # environment variable of the same name: BASE_API_URL, IMAP_PASSWORD, ... No .env file in CI.
+      # Secrets are listed one by one on purpose: GitHub blocks a workflow that hands over all
+      # secrets at once as possibly malicious. A new secret = one more SECRET__<NAME> line here. A missing secret is just empty.
       - name: Load settings from GitHub variables and secrets
         env:
           CI_VARS_JSON: ${{ toJSON(vars) }}
-          CI_SECRETS_JSON: ${{ toJSON(secrets) }}
           CI_KEEP: JIRA_AUTO_RAISE,MAIL_NOTIFY
+          SECRET__SUPER_ADMIN_USERNAME:     ${{ secrets.SUPER_ADMIN_USERNAME }}
+          SECRET__SUPER_ADMIN_PASSWORD:     ${{ secrets.SUPER_ADMIN_PASSWORD }}
+          SECRET__SUPER_ADMIN_EMAIL:        ${{ secrets.SUPER_ADMIN_EMAIL }}
+          SECRET__SALES_HEAD_USERNAME:      ${{ secrets.SALES_HEAD_USERNAME }}
+          SECRET__SALES_HEAD_PASSWORD:      ${{ secrets.SALES_HEAD_PASSWORD }}
+          SECRET__SALES_HEAD_EMAIL:         ${{ secrets.SALES_HEAD_EMAIL }}
+          SECRET__SALES_MANAGER_USERNAME:   ${{ secrets.SALES_MANAGER_USERNAME }}
+          SECRET__SALES_MANAGER_PASSWORD:   ${{ secrets.SALES_MANAGER_PASSWORD }}
+          SECRET__SALES_MANAGER_EMAIL:      ${{ secrets.SALES_MANAGER_EMAIL }}
+          SECRET__SALES_EXECUTIVE_USERNAME: ${{ secrets.SALES_EXECUTIVE_USERNAME }}
+          SECRET__SALES_EXECUTIVE_PASSWORD: ${{ secrets.SALES_EXECUTIVE_PASSWORD }}
+          SECRET__SALES_EXECUTIVE_EMAIL:    ${{ secrets.SALES_EXECUTIVE_EMAIL }}
+          SECRET__LOCKOUT_USERNAME:         ${{ secrets.LOCKOUT_USERNAME }}
+          SECRET__LOCKOUT_PASSWORD:         ${{ secrets.LOCKOUT_PASSWORD }}
+          SECRET__EXPIRED_SESSION_TOKEN:    ${{ secrets.EXPIRED_SESSION_TOKEN }}
+          SECRET__IMAP_USER:                ${{ secrets.IMAP_USER }}
+          SECRET__IMAP_PASSWORD:            ${{ secrets.IMAP_PASSWORD }}
+          SECRET__OTP_STATIC_VALUE:         ${{ secrets.OTP_STATIC_VALUE }}
+          SECRET__CONFLUENCE_EMAIL:         ${{ secrets.CONFLUENCE_EMAIL }}
+          SECRET__CONFLUENCE_API_TOKEN:     ${{ secrets.CONFLUENCE_API_TOKEN }}
+          SECRET__JIRA_EMAIL:               ${{ secrets.JIRA_EMAIL }}
+          SECRET__JIRA_API_TOKEN:           ${{ secrets.JIRA_API_TOKEN }}
+          SECRET__JIRA_AUTH_TOKEN:          ${{ secrets.JIRA_AUTH_TOKEN }}
+          SECRET__MAIL_TO:                  ${{ secrets.MAIL_TO }}
+          SECRET__MAIL_FROM:                ${{ secrets.MAIL_FROM }}
+          SECRET__MAIL_GRAPH_CLIENT_SECRET: ${{ secrets.MAIL_GRAPH_CLIENT_SECRET }}
+          SECRET__SMTP_USER:                ${{ secrets.SMTP_USER }}
+          SECRET__SMTP_PASSWORD:            ${{ secrets.SMTP_PASSWORD }}
         run: npx tsx scripts/ci-env.ts
 
       - name: Check settings
