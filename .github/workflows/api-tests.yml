@@ -7,8 +7,9 @@
 #   schedule                       api-tests-scheduled.yml calls this workflow at the hours in
 #                                  SCHEDULE_TIMES_IST with SCHEDULE_SUITE
 #
-# Secrets: one GitHub Environment per test environment (dev, stage, ...), each with a secret
-# ENV_FILE holding the whole .env for it (see .env.example). Optional repository variables:
+# Settings: each .env value is a GitHub secret (passwords, tokens, e-mails) or variable (URLs,
+# filters, numbers) of the SAME name, at repository level or in the GitHub Environment (dev, stage,
+# ...); all are passed to the run by scripts/ci-env.ts. List: docs/9-ci.md. Workflow variables:
 # PUSH_SUITE, DEFAULT_ENVIRONMENT, WORKERS, JIRA_AUTO_RAISE, MAIL_NOTIFY.
 name: API tests
 
@@ -41,7 +42,7 @@ on:
         type: string
         default: ''
       environment:
-        description: 'GitHub Environment with the ENV_FILE secret (dev, stage, ...)'
+        description: 'GitHub Environment whose secrets and variables to use (dev, stage, ...)'
         type: string
         default: dev
       workers:
@@ -121,17 +122,17 @@ jobs:
           cache: npm
       - run: npm ci
 
-      - name: Write .env from the ENV_FILE secret
+      # Every GitHub variable and secret (repository + this environment) becomes an environment
+      # variable of the same name: BASE_API_URL, IMAP_PASSWORD, ... No .env file in CI.
+      - name: Load settings from GitHub variables and secrets
         env:
-          ENV_FILE: ${{ secrets.ENV_FILE }}
-        run: |
-          if [ -z "$ENV_FILE" ]; then
-            echo "::error::Secret ENV_FILE is missing in the GitHub Environment '$ENV_NAME'. See docs/9-ci.md."
-            exit 1
-          fi
-          printf '%s\n' "$ENV_FILE" > .env
-          # Values set by the workflow (JIRA_AUTO_RAISE, MAIL_NOTIFY, ...) win over .env: dotenv never overrides.
-          npm run config:check
+          CI_VARS_JSON: ${{ toJSON(vars) }}
+          CI_SECRETS_JSON: ${{ toJSON(secrets) }}
+          CI_KEEP: JIRA_AUTO_RAISE,MAIL_NOTIFY
+        run: npx tsx scripts/ci-env.ts
+
+      - name: Check settings
+        run: npm run config:check
 
       - name: Run tests
         id: run
@@ -195,7 +196,3 @@ jobs:
             reports/jira.json
             reports/mail.json
             logs/
-
-      - name: Remove .env
-        if: always()
-        run: rm -f .env

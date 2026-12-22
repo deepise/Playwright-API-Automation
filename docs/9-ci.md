@@ -14,22 +14,63 @@ Two workflow files in `.github/workflows/`:
 
 ## One-time setup
 
-### 1. A GitHub Environment with your `.env`
+### 1. A GitHub Environment with your settings
 
 GitHub: **Settings → Environments → New environment**, name it `dev` (one per test environment:
-`dev`, `stage`, ...). In it, **Add environment secret**:
+`dev`, `stage`, ...). In it, add each `.env` value under **the same name**, as an
+**environment secret** (passwords, tokens, user names, e-mail addresses) or an **environment
+variable** (everything else). There is no `.env` in CI: the run passes every secret and variable
+it can see to the tests under its own name (`scripts/ci-env.ts`; the run's log lists the names it
+passed, never the values). A name added later is picked up without changing the workflow.
 
-| Secret | Value |
+Values that are the same for every environment (e.g. the Jira project) can be set once at
+repository level instead (**Settings → Secrets and variables → Actions**); an environment's own
+value wins over the repository's.
+
+**Secrets** (environment `dev`):
+
+| Secret | Required |
 |---|---|
-| `ENV_FILE` | the whole content of your `.env` for that environment (copy-paste it) |
+| `SUPER_ADMIN_USERNAME`, `SUPER_ADMIN_PASSWORD` | yes |
+| `SALES_HEAD_USERNAME`, `SALES_HEAD_PASSWORD` | yes |
+| `SALES_MANAGER_USERNAME`, `SALES_MANAGER_PASSWORD` | yes |
+| `SALES_EXECUTIVE_USERNAME`, `SALES_EXECUTIVE_PASSWORD` | yes |
+| `SUPER_ADMIN_EMAIL`, `SALES_HEAD_EMAIL`, `SALES_MANAGER_EMAIL`, `SALES_EXECUTIVE_EMAIL` | if set in your `.env` |
+| `IMAP_USER`, `IMAP_PASSWORD` | yes (OTP mailbox) |
+| `CONFLUENCE_EMAIL`, `CONFLUENCE_API_TOKEN` | yes for Jira (its login) and mail (the recipient) |
+| `JIRA_EMAIL`, `JIRA_API_TOKEN` or `JIRA_AUTH_TOKEN` | only if Jira needs another login than Confluence |
+| `MAIL_TO`, `MAIL_FROM` | if set in your `.env` |
+| `MAIL_GRAPH_CLIENT_SECRET` | with Microsoft Graph mail |
+| `SMTP_USER`, `SMTP_PASSWORD` | only with SMTP mail |
+| `LOCKOUT_USERNAME`, `LOCKOUT_PASSWORD`, `EXPIRED_SESSION_TOKEN` | optional (those tests skip without them) |
+| `OTP_STATIC_VALUE` | only with `OTP_SOURCE=static` |
 
-The run writes it to `.env` at the start and deletes it at the end. Everything else (Jira, mail,
-logs, OTP mailbox) works as on your computer. Passwords and tokens are masked in the logs and
-reports.
+**Variables** (environment `dev`):
+
+| Variable | Required |
+|---|---|
+| `ENV` | yes: the same as the environment's name (`dev`). `prod` makes data-changing tests skip |
+| `APP_PROFILE`, `BASE_API_URL` | yes |
+| `API_ORIGIN` | yes, if your `.env` has it (app-specific value used by the profile) |
+| `OTP_SOURCE`, `IMAP_HOST`, `IMAP_PORT`, `IMAP_SECURE`, `IMAP_MAILBOX` | yes (as in your `.env`) |
+| `OTP_FROM_FILTER`, `OTP_SUBJECT_FILTER`, `OTP_REGEX`, `OTP_WAIT_TIMEOUT_SECONDS`, `OTP_POLL_INTERVAL_SECONDS` | as in your `.env` |
+| `CONFLUENCE_BASE_URL` | yes for Jira (the Jira site defaults to it) |
+| `JIRA_PROJECT_KEY` | yes for Jira |
+| `JIRA_BASE_URL`, `JIRA_ISSUE_TYPE`, `JIRA_RAISE`, `JIRA_LABELS`, `JIRA_MAX_ISSUES_PER_RUN`, `JIRA_COMMENT_ON_REPEAT` | as in your `.env` |
+| `MAIL_TRANSPORT`, `MAIL_GRAPH_TENANT_ID`, `MAIL_GRAPH_CLIENT_ID` | with Microsoft Graph mail |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE` | only with SMTP mail to another server |
+| `AUTH_STORAGE_PATH`, `SESSION_EXPIRY_SKEW_SECONDS`, `FRESH_TOKEN_EXPIRY_SKEW_SECONDS`, `LOG_LEVEL`, `LOG_ENABLED`, `LOG_DIR`, `LOG_RETENTION_DAYS`, `LOG_BODY_MAX` | optional |
+
+Not needed in CI (local only): `SWAGGER_URL`, `SWAGGER_AUTH_HEADER`, `CONFLUENCE_PARENT_PAGE_ID`,
+`CONFLUENCE_AUTH_TOKEN`. `JIRA_AUTO_RAISE` and `MAIL_NOTIFY` are workflow variables (next step),
+not taken from here per environment.
+
+The run starts with `npm run config:check`: it names any required value that is missing.
+Passwords and tokens are masked in the logs and reports.
 
 Tip: under the environment you can add **required reviewers** or limit it to the `main` branch.
 
-### 2. Variables (optional)
+### 2. Workflow variables (optional)
 
 **Settings → Secrets and variables → Actions → Variables → New repository variable**. All
 optional; the defaults are shown.
@@ -96,7 +137,7 @@ they only run the offline check.
 
 1. **Verify (offline):** `npm run verify`: type-check and check every spec. No secrets. A broken
    spec stops here.
-2. **Run tests:** writes `.env` from `ENV_FILE`, `npm run config:check`, then the suite. Each role
+2. **Run tests:** passes the GitHub secrets and variables to the tests, `npm run config:check`, then the suite. Each role
    logs in once (OTP mail) at the start.
 3. **Triage, Jira, mail:** the same as locally ([5. Running tests](5-running-tests-and-reports.md)):
    likely bugs and conflicts are raised, "re-run first" failures are held for you, mail problems
@@ -118,9 +159,9 @@ environment while CI runs (both would read the same OTP mailbox).
 
 | Problem | Fix |
 |---|---|
-| `Secret ENV_FILE is missing in the GitHub Environment 'dev'` | Step 1: create the environment and its `ENV_FILE` secret (exact names) |
-| `config:check` shows a group not configured | that variable is missing in `ENV_FILE` |
+| `config:check` shows a group not configured | the names it lists are missing: add them as secrets / variables (step 1), spelled exactly as in `.env` |
+| A value seems ignored | check the step *Load settings from GitHub variables and secrets*: it lists every name it passed. A secret wins over a variable of the same name |
 | No scheduled runs | `SCHEDULE_TIMES_IST` empty or not two-digit hours (`02:00`, not `2:00`); schedules paused after 60 days without commits |
-| Every test fails on login / OTP | the OTP mailbox (IMAP) settings in `ENV_FILE`; `npm run otp:check` locally with the same values |
-| Jira says not configured | the Jira / Confluence values in `ENV_FILE` (`JIRA_PROJECT_KEY`, ...) |
+| Every test fails on login / OTP | the OTP mailbox (IMAP) secrets / variables; `npm run otp:check` locally with the same values |
+| Jira says not configured | the Jira / Confluence secrets and variables (`JIRA_PROJECT_KEY`, `CONFLUENCE_EMAIL`, ...) |
 | The log | in the artifact: `logs/Execution-<date>_run-<id>.log`, search the test ID |
