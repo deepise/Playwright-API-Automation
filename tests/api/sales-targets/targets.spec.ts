@@ -803,7 +803,7 @@ test.describe('Assigning targets within a downline', { tag: '@sales-targets' }, 
     for (const userId of invited.splice(0)) await deactivateUser(admin, userId);
   });
 
-  test('SALES-TARGETS-API-112 set-up, Super Admin: a downline for the Sales Manager and the Sales Head, and the prospects to assign', { tag: ['@positive', '@regression', '@destructive'], annotation: requirement('BRD 2.8.7', 'BRD 3.5.11.13') }, async ({ api, as, mail }) => {
+  test('SALES-TARGETS-API-112 set-up, Super Admin: a downline for the Sales Manager and the Sales Head, and the prospects to assign', { tag: ['@positive', '@smoke', '@regression', '@security', '@destructive'], annotation: requirement('BRD 2.8.7', 'BRD 3.5.11.13') }, async ({ api, as, mail }) => {
     executive = await userIdOf(as('sales-executive'));
     downlineExecutive = (await newSalesUser(api, mail, { managerUserId: await userIdOf(as('sales-manager')) })).userId;
     invited.push(downlineExecutive);
@@ -837,7 +837,7 @@ test.describe('Assigning targets within a downline', { tag: '@sales-targets' }, 
       for (const p of (await res.json()).data.items as { userId: string }[]) expect(p.userId).toBe(executive);
     });
 
-    test('SALES-TARGETS-API-115 a Manager gives a target to an Executive of their downline, who becomes the owner', { tag: ['@positive', '@smoke', '@regression', '@destructive'], annotation: requirement('BRD 3.5.11.13', 'BRD 2.8.24') }, async ({ api, as }) => {
+    test('SALES-TARGETS-API-115 a Manager gives a target to an Executive of their downline, who becomes the owner', { tag: ['@positive', '@smoke', '@regression', '@security', '@destructive'], annotation: requirement('BRD 3.5.11.13', 'BRD 2.8.24') }, async ({ api, as }) => {
       const res = await assign(api, await targetBody(api, [forManager.prospectId], downlineExecutive));
       await expect(res).toHaveStatus(201);
       const { data } = await res.json();
@@ -899,7 +899,7 @@ test.describe('Assigning targets within a downline', { tag: '@sales-targets' }, 
       for (const p of items) expect(['SALES_MANAGER', 'SALES_EXECUTIVE']).toContain(p.positionCode);
     });
 
-    test('SALES-TARGETS-API-121 a Head restarts a Lost prospect at New for a Manager of their downline', { tag: ['@positive', '@regression', '@destructive'], annotation: requirement('BRD 3.5.11.13') }, async ({ api, as }) => {
+    test('SALES-TARGETS-API-121 a Head restarts a Lost prospect at New for a Manager of their downline', { tag: ['@positive', '@regression', '@security', '@destructive'], annotation: requirement('BRD 3.5.11.13') }, async ({ api, as }) => {
       const res = await assign(api, await targetBody(api, [closed.prospectId], downlineManager));
       await expect(res).toHaveStatus(201);
       headsTarget = (await res.json()).data.items[0].targetId;

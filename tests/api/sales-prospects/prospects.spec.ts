@@ -823,7 +823,7 @@ test.describe('As the Sales Head and the Sales Manager', { tag: '@sales-prospect
     for (const userId of invited.splice(0)) await deactivateUser(admin, userId);
   });
 
-  test('SALES-PROSPECTS-API-098 set-up, Super Admin: a downline for the Sales Manager and the Sales Head, a prospect their Executive owns, and a pending submission', { tag: ['@positive', '@regression', '@destructive'], annotation: requirement('BRD 2.8.7', 'BRD 3.5.11.1') }, async ({ api, as, mail }) => {
+  test('SALES-PROSPECTS-API-098 set-up, Super Admin: a downline for the Sales Manager and the Sales Head, a prospect their Executive owns, and a pending submission', { tag: ['@positive', '@smoke', '@regression', '@security', '@destructive'], annotation: requirement('BRD 2.8.7', 'BRD 3.5.11.1') }, async ({ api, as, mail }) => {
     downlineExecutive = (await newSalesUser(api, mail, { managerUserId: await userIdOf(as('sales-manager')) })).userId;
     invited.push(downlineExecutive);
     downlineManager = (await newSalesUser(api, mail, { roleCode: 'SALES_MANAGER', managerUserId: await userIdOf(as('sales-head')) })).userId;
@@ -848,7 +848,7 @@ test.describe('As the Sales Head and the Sales Manager', { tag: '@sales-prospect
       for (const p of items.filter((o) => o.userId !== me)) expect(['SALES_MANAGER', 'SALES_EXECUTIVE']).toContain(p.positionCode);
     });
 
-    test('SALES-PROSPECTS-API-100 a Head creates an ACCEPTED prospect at once, owned by a Manager of their downline', { tag: ['@positive', '@smoke', '@regression', '@destructive'], annotation: requirement('BRD 3.5.11.1', 'BRD 2.8.23') }, async ({ api }) => {
+    test('SALES-PROSPECTS-API-100 a Head creates an ACCEPTED prospect at once, owned by a Manager of their downline', { tag: ['@positive', '@smoke', '@regression', '@security', '@destructive'], annotation: requirement('BRD 3.5.11.1', 'BRD 2.8.23') }, async ({ api }) => {
       const body = await prospectBody(api);
       const res = await create(api, { ...body, sales: { ...body.sales, proposedOwnerUserId: downlineManager } });
       await expect(res).toHaveStatus(201);
@@ -873,7 +873,7 @@ test.describe('As the Sales Head and the Sales Manager', { tag: '@sales-prospect
       await expect(res).toNotLeak();
     });
 
-    test('SALES-PROSPECTS-API-103 a Head archives a prospect and finds it among the archived ones', { tag: ['@positive', '@regression', '@destructive'], annotation: requirement('BRD 3.5.11.8', 'BRD 3.5.11.2') }, async ({ api }) => {
+    test('SALES-PROSPECTS-API-103 a Head archives a prospect and finds it among the archived ones', { tag: ['@positive', '@regression', '@security', '@destructive'], annotation: requirement('BRD 3.5.11.8', 'BRD 3.5.11.2') }, async ({ api }) => {
       const res = await archive(api, { reasonNote: 'QA archived by the Head' }, (await current(api, headsProspect)).etag, headsProspect);
       await expect(res).toHaveStatus(200);
       const list = await api.get(PROSPECTS, { params: { search: headsTenantCode, archiveStatus: 'ARCHIVED' } });

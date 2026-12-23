@@ -115,7 +115,8 @@ async function headers(api: ApiClient, approvalRequestId: string) {
   return { 'X-Approval-Version': (await request(api, approvalRequestId)).approvalVersion as string, 'Idempotency-Key': random.uuid() };
 }
 
-test.describe('A rejected prospect is corrected and approved', { tag: '@approvals' }, () => {
+// @smoke on the flow, not on one step: a step run alone has nothing from the steps before it.
+test.describe('A rejected prospect is corrected and approved', { tag: ['@approvals', '@smoke'] }, () => {
   test.describe.configure({ mode: 'serial' });
   let mine: Submission;
 
@@ -165,7 +166,7 @@ test.describe('A rejected prospect is corrected and approved', { tag: '@approval
 
   test.describe('step 4, Sales Head', () => {
     test.use({ role: 'sales-head' });
-    test('APPROVALS-E2E-004 step 4, Sales Head: approves the new revision and can assign a target to it', { tag: ['@e2e', '@smoke', '@regression', '@destructive'], annotation: requirement('BRD 2.8.23', 'BRD 3.5.12.3', 'BRD 3.5.11.13') }, async ({ api, as }) => {
+    test('APPROVALS-E2E-004 step 4, Sales Head: approves the new revision and can assign a target to it', { tag: ['@e2e', '@regression', '@destructive'], annotation: requirement('BRD 2.8.23', 'BRD 3.5.12.3', 'BRD 3.5.11.13') }, async ({ api, as }) => {
       const res = await api.post(APPROVE, { pathParams: { approvalRequestId: mine.approvalRequestId }, data: {}, headers: await headers(api, mine.approvalRequestId) });
       await expect(res).toHaveStatus(200);
       const read = await api.get(PROSPECT, { pathParams: { prospectId: mine.prospectId } });
@@ -181,7 +182,7 @@ test.describe('A rejected prospect is corrected and approved', { tag: '@approval
   });
 });
 
-test.describe('A target reassignment is requested and approved', { tag: '@approvals' }, () => {
+test.describe('A target reassignment is requested and approved', { tag: ['@approvals', '@smoke'] }, () => {
   test.describe.configure({ mode: 'serial' });
   let executive = '';
   let bank: Bank | undefined;
@@ -230,7 +231,7 @@ test.describe('A target reassignment is requested and approved', { tag: '@approv
 
   });
 
-  test('APPROVALS-E2E-008 step 4, the routed reviewer (the direct Sales Manager, else the Sales Head): approves it and the target moves to the colleague', { tag: ['@e2e', '@smoke', '@regression', '@destructive'], annotation: requirement('BRD 2.8.24', 'BRD 3.5.12.3', 'BRD 3.5.12') }, async ({ api, as }) => {
+  test('APPROVALS-E2E-008 step 4, the routed reviewer (the direct Sales Manager, else the Sales Head): approves it and the target moves to the colleague', { tag: ['@e2e', '@regression', '@destructive'], annotation: requirement('BRD 2.8.24', 'BRD 3.5.12.3', 'BRD 3.5.12') }, async ({ api, as }) => {
     const expected = await reassignmentReviewer(api, executive);
     const reviewer = as(await roleOf(as, expected));
     const asked = await request(reviewer, approvalRequestId);

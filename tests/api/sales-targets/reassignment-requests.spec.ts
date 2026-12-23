@@ -107,7 +107,7 @@ test.describe('Executive reassignment requests', { tag: '@sales-targets' }, () =
 
   test.describe('GET /api/v1/sales/targets/summary', () => {
     test.use({ role: 'sales-executive' });
-    test('SALES-TARGETS-API-101 an executive\'s summary covers their own targets only', { tag: ['@positive', '@regression'], annotation: requirement('BRD 3.5.11.16') }, async ({ api }) => {
+    test('SALES-TARGETS-API-101 an executive\'s summary covers their own targets only', { tag: ['@positive', '@smoke', '@regression', '@security'], annotation: requirement('BRD 3.5.11.16') }, async ({ api }) => {
       const me = await api.get(ME);
       await expect(me).toHaveStatus(200);
       executive = (await me.json()).data.userId;
@@ -121,7 +121,7 @@ test.describe('Executive reassignment requests', { tag: '@sales-targets' }, () =
   });
 
   test.describe('POST /api/v1/sales/targets', () => {
-    test('SALES-TARGETS-API-102 a Super Admin gives the executive a target, and a new colleague under the same manager another one', { tag: ['@positive', '@regression', '@destructive'], annotation: requirement('BRD 3.5.11.13') }, async ({ api, mail }) => {
+    test('SALES-TARGETS-API-102 a Super Admin gives the executive a target, and a new colleague under the same manager another one', { tag: ['@positive', '@smoke', '@regression', '@security', '@destructive'], annotation: requirement('BRD 3.5.11.13') }, async ({ api, mail }) => {
       colleague = (await newSalesUser(api, mail, { managerUserId: await managerOf(api, executive) })).userId;
       const bank = await newProspect(api);
       mine = { ...bank, targetId: await newTarget(api, bank.prospectId, executive) };

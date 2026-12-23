@@ -513,7 +513,7 @@ test.describe('Reassigning within a downline', { tag: '@sales-targets' }, () => 
     for (const userId of invited.splice(0)) await deactivateUser(admin, userId);
   });
 
-  test('SALES-TARGETS-API-125 set-up, Super Admin: a downline for the Sales Manager and the Sales Head, and targets of their own', { tag: ['@positive', '@regression', '@destructive'], annotation: requirement('BRD 2.8.7', 'BRD 3.5.11.13') }, async ({ api, as, mail }) => {
+  test('SALES-TARGETS-API-125 set-up, Super Admin: a downline for the Sales Manager and the Sales Head, and targets of their own', { tag: ['@positive', '@smoke', '@regression', '@security', '@destructive'], annotation: requirement('BRD 2.8.7', 'BRD 3.5.11.13') }, async ({ api, as, mail }) => {
     const manager = as('sales-manager');
     const head = as('sales-head');
     downlineExecutive = (await newSalesUser(api, mail, { managerUserId: await userIdOf(manager) })).userId;
@@ -546,7 +546,7 @@ test.describe('Reassigning within a downline', { tag: '@sales-targets' }, () => 
       await expect(res).toNotLeak();
     });
 
-    test('SALES-TARGETS-API-128 a Manager hands their own target to an Executive of their downline, who becomes the owner', { tag: ['@positive', '@smoke', '@regression', '@destructive'], annotation: requirement('BRD 3.5.11.21', 'BRD 2.8.24') }, async ({ api, as }) => {
+    test('SALES-TARGETS-API-128 a Manager hands their own target to an Executive of their downline, who becomes the owner', { tag: ['@positive', '@smoke', '@regression', '@security', '@destructive'], annotation: requirement('BRD 3.5.11.21', 'BRD 2.8.24') }, async ({ api, as }) => {
       const res = await reassign(api, managersTarget, await targetEtag(api, managersTarget), { assigneeUserId: downlineExecutive, reason: 'QA hand-over' });
       await expect(res).toHaveStatus(200);
       expect((await res.json()).data).toMatchObject({ targetId: managersTarget, assignee: { userId: downlineExecutive }, reassignedFrom: { userId: await userIdOf(api) } });
@@ -592,7 +592,7 @@ test.describe('Reassigning within a downline', { tag: '@sales-targets' }, () => 
       for (const p of items) expect(['SALES_MANAGER', 'SALES_EXECUTIVE']).toContain(p.positionCode);
     });
 
-    test('SALES-TARGETS-API-132 a Head hands their own target to a Manager of their downline', { tag: ['@positive', '@regression', '@destructive'], annotation: requirement('BRD 3.5.11.21') }, async ({ api }) => {
+    test('SALES-TARGETS-API-132 a Head hands their own target to a Manager of their downline', { tag: ['@positive', '@regression', '@security', '@destructive'], annotation: requirement('BRD 3.5.11.21') }, async ({ api }) => {
       const res = await reassign(api, headsTarget, await targetEtag(api, headsTarget), { assigneeUserId: downlineManager, priority: 'HIGH' });
       await expect(res).toHaveStatus(200);
       expect((await res.json()).data).toMatchObject({ targetId: headsTarget, assignee: { userId: downlineManager }, reassignedFrom: { userId: await userIdOf(api) }, priority: 'HIGH' });

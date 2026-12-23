@@ -111,6 +111,10 @@ report it. (Values the domain notes mark as confirmed are not conflicts.)
     `as(...)`: it also runs after a failed step, and a hook has the role of the test it serves.
   - A serial chain holds only tests that need each other: an independent check goes outside it, so
     that its failure does not skip the rest.
+  - Run tags (`@smoke`, `@security`, `@regression`) in a serial chain: a run by tag takes only the
+    tagged steps. A later step must never carry a tag its earlier steps lack, or it runs without
+    them and fails on missing data (a false "response shape" bug). Put the tag on the chain's
+    `test.describe` instead (`{ tag: ['@<module>', '@smoke'] }`). `npm run verify` checks this.
 - Skip only what the API cannot create: `requireEnv('NAME')` for a variable the user can set, or
   `test.skip(true, '<reason>')` as the first line. Never leave a test that fails for a known reason.
 

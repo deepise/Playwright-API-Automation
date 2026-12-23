@@ -114,7 +114,7 @@ test.describe('Decisions on submitted prospects', { tag: '@approvals' }, () => {
   test.describe('GET /api/v1/approvals', () => {
     test.describe('as the Sales Executive', () => {
       test.use({ role: 'sales-executive' });
-      test('APPROVALS-API-034 the maker finds a pending submission', { tag: ['@positive', '@smoke', '@regression', '@destructive'], annotation: requirement('BRD 3.5.12.1', 'BRD 2.8.23') }, async ({ api }) => {
+      test('APPROVALS-API-034 the maker finds a pending submission', { tag: ['@positive', '@smoke', '@regression', '@security', '@destructive'], annotation: requirement('BRD 3.5.12.1', 'BRD 2.8.23') }, async ({ api }) => {
         pending = await submit(api);
         toApprove = await submit(api);
         toReject = await submit(api);

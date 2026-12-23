@@ -142,7 +142,8 @@ test.describe('Client lifecycle', { tag: '@sales-clients' }, () => {
   });
 });
 
-test.describe('A client seen by another role', { tag: '@sales-clients' }, () => {
+// @security on the flow, not on one step: a step run alone has nothing from the steps before it.
+test.describe('A client seen by another role', { tag: ['@sales-clients', '@security'] }, () => {
   test.describe.configure({ mode: 'serial' });
   // Each step runs as its own role; a beforeAll would run as the role of the first test it serves.
   let owner = '';
@@ -172,7 +173,7 @@ test.describe('A client seen by another role', { tag: '@sales-clients' }, () => 
 
   test.describe('step 3, Sales Executive', () => {
     test.use({ role: 'sales-executive' });
-    test('SALES-CLIENTS-E2E-004 step 3, Sales Executive: sees the client with masked contacts and cannot invite its HR Admin (403 / 2008)', { tag: ['@e2e', '@regression', '@security'], annotation: requirement('BRD 3.5.11.27', 'BRD 3.5.11.30', 'BRD 3.5.11.31') }, async ({ api }) => {
+    test('SALES-CLIENTS-E2E-004 step 3, Sales Executive: sees the client with masked contacts and cannot invite its HR Admin (403 / 2008)', { tag: ['@e2e', '@regression'], annotation: requirement('BRD 3.5.11.27', 'BRD 3.5.11.30', 'BRD 3.5.11.31') }, async ({ api }) => {
       const res = await api.get(CLIENT, { pathParams: { tenantId: bank!.tenantId } });
       await expect(res).toHaveStatus(200);
       const { data } = await res.json();

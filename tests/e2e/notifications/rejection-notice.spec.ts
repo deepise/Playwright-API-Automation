@@ -64,7 +64,8 @@ async function submit(api: ApiClient): Promise<Submission> {
   return { prospectId, tenantCode, approvalRequestId, name: body.bank.name };
 }
 
-test.describe('Rejection notice', { tag: '@notifications' }, () => {
+// @smoke on the flow, not on one step: a step run alone has nothing from the steps before it.
+test.describe('Rejection notice', { tag: ['@notifications', '@smoke'] }, () => {
   test.describe.configure({ mode: 'serial' });
   let mine: Submission;
   let decidedAt = '';
@@ -97,7 +98,7 @@ test.describe('Rejection notice', { tag: '@notifications' }, () => {
 
   test.describe('step 3, Sales Executive', () => {
     test.use({ role: 'sales-executive' });
-    test('NOTIFICATIONS-E2E-003 step 3, Sales Executive: finds the rejection in the inbox, reads and archives it', { tag: ['@e2e', '@smoke', '@regression', '@destructive'], annotation: requirement('BRD 2.8.19', 'BRD 3.5.12.4') }, async ({ api }) => {
+    test('NOTIFICATIONS-E2E-003 step 3, Sales Executive: finds the rejection in the inbox, reads and archives it', { tag: ['@e2e', '@regression', '@destructive'], annotation: requirement('BRD 2.8.19', 'BRD 3.5.12.4') }, async ({ api }) => {
       test.setTimeout(120_000);
       const params = { notificationType: 'APPROVAL_REJECTED', inAppStatus: 'UNREAD', from: decidedAt };
       let notificationDeliveryId = '';

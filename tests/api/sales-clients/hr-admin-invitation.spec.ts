@@ -343,7 +343,7 @@ test.describe('Inviting as the owner, a Sales Manager and a Sales Head', { tag: 
     if (downlineExecutive) await deactivateUser(as('super-admin'), downlineExecutive);
   });
 
-  test('SALES-CLIENTS-API-069 set-up, Super Admin: clients owned by the executive, the Manager, the Head and an executive under the Manager', { tag: ['@positive', '@regression', '@destructive'], annotation: requirement('BRD 3.5.11.31', 'BRD 2.8.7') }, async ({ api, as, mail }) => {
+  test('SALES-CLIENTS-API-069 set-up, Super Admin: clients owned by the executive, the Manager, the Head and an executive under the Manager', { tag: ['@positive', '@smoke', '@regression', '@security', '@destructive'], annotation: requirement('BRD 3.5.11.31', 'BRD 2.8.7') }, async ({ api, as, mail }) => {
     test.setTimeout(240_000);
     const manager = as('sales-manager');
     executivesClient = await client(api, as('sales-executive'));
@@ -356,7 +356,7 @@ test.describe('Inviting as the owner, a Sales Manager and a Sales Head', { tag: 
 
   test.describe('as the Sales Executive who owns the client', () => {
     test.use({ role: 'sales-executive' });
-    test('SALES-CLIENTS-API-070 the owner sees the contacts in full and invites the HR Admin', { tag: ['@positive', '@smoke', '@regression', '@destructive'], annotation: requirement('BRD 3.5.11.30', 'BRD 3.5.11.31') }, async ({ api }) => {
+    test('SALES-CLIENTS-API-070 the owner sees the contacts in full and invites the HR Admin', { tag: ['@positive', '@smoke', '@regression', '@security', '@destructive'], annotation: requirement('BRD 3.5.11.30', 'BRD 3.5.11.31') }, async ({ api }) => {
       const before = await details(api, executivesClient.tenantId);
       expect(before.contactsMasked).toBe(false);
       expect(before.primaryContact.email).toMatch(/@example\.test$/);

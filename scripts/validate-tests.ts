@@ -20,7 +20,7 @@ import { TEST_ID as ID, endpointCalls, stripComments } from '../src/core/generat
 const TYPE_TAGS = ['@positive', '@negative', '@e2e'];
 
 interface JsonSpec { title: string; file: string; line: number; tags?: string[]; tests: Array<{ projectName: string }> }
-interface JsonSuite { title: string; file?: string; specs?: JsonSpec[]; suites?: JsonSuite[] }
+interface JsonSuite { title: string; file?: string; line?: number; specs?: JsonSpec[]; suites?: JsonSuite[] }
 interface JsonReport { suites?: JsonSuite[]; errors?: Array<{ message?: string }> }
 
 const errors: string[] = [];
@@ -72,6 +72,48 @@ for (const s of specs) {
   if (!m) errors.push(`${where}: specs belong in tests/api/<module>/ or tests/e2e/<module>/`);
   else if (!modules.has(m[2]!)) errors.push(`${where}: folder "${m[2]}" is not a module of app profile "${profile.key}" (${[...modules].join(', ')})`);
 }
+
+// 2b) Serial flows (test.describe.configure({ mode: 'serial' })): each step uses what the steps
+// before it made. A run picked by tag (@smoke, @security, @regression) or without @slow must not
+// take a later step without its earlier ones: the step would run alone and fail on missing data
+// (seen as a "response shape" failure). Put such tags on the flow's describe, or on every step.
+const SELECTION_TAGS = ['@smoke', '@security', '@regression'];
+const srcCache = new Map<string, string[]>();
+const linesOf = (file: string) => {
+  if (!srcCache.has(file)) srcCache.set(file, fs.readFileSync(path.join(ROOT_DIR, file), 'utf8').split('\n'));
+  return srcCache.get(file)!;
+};
+const allSpecs = (s: JsonSuite): JsonSpec[] => [...(s.specs ?? []), ...(s.suites ?? []).flatMap(allSpecs)];
+const checkFlows = (s: JsonSuite, file: string) => {
+  const f = s.file ? rel(s.file) : file;
+  if (s.line && /^tests\/(api|e2e)\//.test(f)) {
+    const head = linesOf(f).slice(s.line - 1, s.line + 3).join('\n');
+    if (/configure\(\s*\{[^}]*mode\s*:\s*['"]serial['"]/.test(head)) {
+      const steps = allSpecs(s).sort((a, b) => a.line - b.line);
+      const tagsOf = (x: JsonSpec) => new Set((x.tags ?? []).map((t) => (t.startsWith('@') ? t : `@${t}`)));
+      // e2e: every step builds on the one before, so all earlier steps count.
+      // api: the first step makes the data the others read (tag that step too, or move the data
+      // into a beforeAll so any step can run alone). A step that needs a middle step's change
+      // (e.g. a hand-over before "can no longer touch it") must also share its tags: not checked.
+      const e2e = f.startsWith('tests/e2e/');
+      steps.forEach((step, n) => {
+        const mine = tagsOf(step);
+        for (const before of e2e ? steps.slice(0, n) : steps.slice(0, Math.min(n, 1))) {
+          const theirs = tagsOf(before);
+          const missing = SELECTION_TAGS.filter((t) => mine.has(t) && !theirs.has(t));
+          if (!mine.has('@slow') && theirs.has('@slow')) missing.push('(not @slow)');
+          if (missing.length) {
+            const id = (x: JsonSpec) => x.title.match(ID)?.[1] ?? x.title;
+            errors.push(`${f}:${step.line} ${id(step)}: serial flow "${s.title}": tagged ${missing.join(', ')} but the earlier step ${id(before)} is not, so a run by that tag takes this step without it. ${e2e ? "Tag the flow's describe instead (or every step)" : 'Tag the first step too, or create the data in a beforeAll'}`);
+            break;
+          }
+        }
+      });
+    }
+  }
+  (s.suites ?? []).forEach((c) => checkFlows(c, f));
+};
+(report.suites ?? []).forEach((s) => checkFlows(s, s.file ? rel(s.file) : ''));
 
 // 3) Source rules, roles and endpoints.
 let specKeys: Set<string> | undefined;

@@ -257,7 +257,7 @@ test.describe('States of a notification', { tag: '@notifications' }, () => {
 
   test.describe('GET /api/v1/notifications/unread-count', () => {
     test.use({ role: 'sales-executive' });
-    test('NOTIFICATIONS-API-023 the maker submits two prospects; the badge still answers', { tag: ['@positive', '@regression', '@destructive'], annotation: requirement('BRD 3.5.9.6', 'BRD 3.5.11.1') }, async ({ api }) => {
+    test('NOTIFICATIONS-API-023 the maker submits two prospects; the badge still answers', { tag: ['@positive', '@smoke', '@regression', '@security', '@destructive'], annotation: requirement('BRD 3.5.9.6', 'BRD 3.5.11.1') }, async ({ api }) => {
       submissions.push(await submit(api), await submit(api));
       const res = await api.get(UNREAD);
       await expect(res).toHaveStatus(200);
@@ -269,7 +269,7 @@ test.describe('States of a notification', { tag: '@notifications' }, () => {
   // The routed reviewer of an executive's prospect is the nearest Sales Head (BRD 3.5.11.1, 3.5.12.0 D6).
   test.describe('POST /api/v1/approvals/{approvalRequestId}/approve', () => {
     test.use({ role: 'sales-head' });
-    test('NOTIFICATIONS-API-024 the Sales Head, their reviewer, approves both submissions', { tag: ['@positive', '@regression', '@destructive'], annotation: requirement('BRD 3.5.12.3', 'BRD 2.8.19') }, async ({ api, as }) => {
+    test('NOTIFICATIONS-API-024 the Sales Head, their reviewer, approves both submissions', { tag: ['@positive', '@smoke', '@regression', '@security', '@destructive'], annotation: requirement('BRD 3.5.12.3', 'BRD 2.8.19') }, async ({ api, as }) => {
       for (const { approvalRequestId, prospectId } of submissions) {
         const request = await api.get(APPROVAL, { pathParams: { approvalRequestId } });
         await expect(request).toHaveStatus(200);
@@ -284,7 +284,7 @@ test.describe('States of a notification', { tag: '@notifications' }, () => {
 
   test.describe('GET /api/v1/notifications', () => {
     test.use({ role: 'sales-executive' });
-    test('NOTIFICATIONS-API-025 the approvals arrive unread in the maker\'s inbox', { tag: ['@positive', '@smoke', '@regression', '@destructive'], annotation: requirement('BRD 3.5.9.1', 'BRD 2.8.19') }, async ({ api }) => {
+    test('NOTIFICATIONS-API-025 the approvals arrive unread in the maker\'s inbox', { tag: ['@positive', '@smoke', '@regression', '@security', '@destructive'], annotation: requirement('BRD 3.5.9.1', 'BRD 2.8.19') }, async ({ api }) => {
       test.setTimeout(120_000);
       const params = { notificationType: 'APPROVAL_APPROVED', inAppStatus: 'UNREAD', from: since };
       const arrived = async () => {
