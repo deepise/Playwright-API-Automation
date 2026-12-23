@@ -10,7 +10,7 @@
 # GitHub cron times are fixed in the file, so there is one trigger per hour; a run only starts at
 # the hours in SCHEDULE_TIMES_IST (the others show as skipped and use no runner minutes).
 # GitHub may start a scheduled run some minutes late, and pauses schedules in a repository with no
-# commits for 60 days. Jira and mail: the JIRA_AUTO_RAISE / MAIL_NOTIFY variables (default on / raised).
+# commits for 60 days. Jira and mail: the JIRA_AUTO_RAISE / MAIL_NOTIFY variables (default suggest / raised).
 name: API tests (scheduled)
 
 on:

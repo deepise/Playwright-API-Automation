@@ -102,12 +102,13 @@ export const confluenceEnv = cached('confluence', () => {
 
 /**
  * Jira: raise issues for failed tests automatically (triage reporter, `npm run jira:raise`).
- * JIRA_AUTO_RAISE=off (default) | dry-run (print what would be raised) | on.
+ * JIRA_AUTO_RAISE=off (default) | suggest (list the bugs to verify, with the command that raises
+ * them; creates nothing) | dry-run (print what would be raised) | on (raise them).
  * Site and credentials fall back to the Confluence ones (same Atlassian site and API token).
  */
 export const jiraEnv = cached('jira', () => {
   const e = parseGroup('jira', {
-    JIRA_AUTO_RAISE: z.enum(['off', 'dry-run', 'on']).default('off'),
+    JIRA_AUTO_RAISE: z.enum(['off', 'suggest', 'dry-run', 'on']).default('off'),
     JIRA_BASE_URL: url.optional(),
     JIRA_EMAIL: z.string().email().optional(),
     JIRA_API_TOKEN: z.string().optional(),

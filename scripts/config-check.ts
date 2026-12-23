@@ -73,7 +73,9 @@ for (const [name, load, usedBy] of groups) {
 // Jira is optional: report it, never count it as a failure.
 try {
   const j = jiraEnv();
-  const what = `JIRA_AUTO_RAISE=${j.mode}: raise ${j.raise.join(', ')} (max ${j.maxPerRun} per run)`;
+  const what = j.mode === 'suggest'
+    ? `JIRA_AUTO_RAISE=suggest: list ${j.raise.join(', ')} for you to verify and raise (nothing is created)`
+    : `JIRA_AUTO_RAISE=${j.mode}: raise ${j.raise.join(', ')} (max ${j.maxPerRun} per run)`;
   if (j.missing.length) console.log(`  ${j.mode === 'on' ? 'MISSING ' : 'optional'} ${'jira'.padEnd(11)} ${what}\n           needs ${j.missing.join('; ')}`);
   else console.log(`  OK       ${'jira'.padEnd(11)} ${what}; project ${j.projectKey}, issue type ${j.issueType}`);
 } catch (e) {

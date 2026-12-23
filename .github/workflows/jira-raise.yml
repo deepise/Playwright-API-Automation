@@ -1,0 +1,89 @@
+# Raise Jira bugs, on your decision, for failures of an earlier "API tests" run.
+#
+# A test run does not raise bugs by itself (JIRA_AUTO_RAISE=suggest): its summary and mail list the
+# possible bugs with the run id and test IDs. Verify them, then: Actions > Raise Jira bugs >
+# Run workflow, with that run id and the test IDs that are real bugs.
+# It reads that run's reports/triage.json (from its artifact) and raises one issue per test, never a
+# duplicate (an open issue with the same apitest-<hash> label is reused). See docs/9-ci.md.
+name: Raise Jira bugs
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Run id of the API tests run (the number in its URL, .../actions/runs/<id>; also in the mail)'
+        type: string
+        required: true
+      tests:
+        description: 'Test IDs to raise, comma-separated, e.g. USERS-API-012,AUTH-API-004 (the ones you verified)'
+        type: string
+        required: true
+      environment:
+        description: 'GitHub Environment that holds the Jira settings (as for the test run)'
+        type: string
+        default: dev
+
+permissions:
+  contents: read
+  actions: read # to download the test run's artifact
+
+jobs:
+  raise:
+    name: Raise ${{ inputs.tests }} from run ${{ inputs.run_id }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: ${{ inputs.environment }}
+    env:
+      RUN_ID: ${{ inputs.run_id }}
+      TESTS: ${{ inputs.tests }}
+      # The issues link the test run that failed, not this one.
+      TEST_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ inputs.run_id }}
+    steps:
+      - name: Check the inputs
+        run: |
+          if ! [[ "$RUN_ID" =~ ^[0-9]+$ ]]; then echo "::error::run_id must be the number from the run's URL"; exit 1; fi
+          if ! [[ "$TESTS" =~ ^[A-Za-z0-9_.:/,\ -]+$ ]]; then echo "::error::tests must be test IDs separated by commas"; exit 1; fi
+
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+
+      - name: Download that run's reports
+        uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+          pattern: api-test-reports-${{ inputs.run_id }}-*
+          merge-multiple: true
+          path: .
+
+      # Only the Jira settings are needed. Secrets one by one (see api-tests.yml).
+      - name: Load settings from GitHub variables and secrets
+        env:
+          CI_VARS_JSON: ${{ toJSON(vars) }}
+          SECRET__CONFLUENCE_EMAIL:     ${{ secrets.CONFLUENCE_EMAIL }}
+          SECRET__CONFLUENCE_API_TOKEN: ${{ secrets.CONFLUENCE_API_TOKEN }}
+          SECRET__JIRA_EMAIL:           ${{ secrets.JIRA_EMAIL }}
+          SECRET__JIRA_API_TOKEN:       ${{ secrets.JIRA_API_TOKEN }}
+          SECRET__JIRA_AUTH_TOKEN:      ${{ secrets.JIRA_AUTH_TOKEN }}
+        run: npx tsx scripts/ci-env.ts
+
+      - name: Raise
+        run: |
+          set -o pipefail
+          if [ ! -f reports/triage.json ]; then echo "::error::run $RUN_ID has no reports/triage.json (wrong run id, or its artifact expired after 30 days)"; exit 1; fi
+          npm run jira:raise -- --test "$TESTS" 2>&1 | tee jira-raise.txt
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Raise Jira bugs: $TESTS from run [$RUN_ID]($TEST_RUN_URL)"
+            echo
+            echo '```'
+            if [ -f jira-raise.txt ]; then cat jira-raise.txt; else echo "Nothing raised (see the log)."; fi
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

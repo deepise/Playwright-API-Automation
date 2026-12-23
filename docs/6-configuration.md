@@ -70,7 +70,7 @@ See [5. Running tests: Jira](5-running-tests-and-reports.md#raising-jira-issues-
 
 | Variable | Meaning |
 |---|---|
-| `JIRA_AUTO_RAISE` | `off` (default), `dry-run` (print what would be raised) or `on` |
+| `JIRA_AUTO_RAISE` | `off` (default), `suggest` (list the possible bugs for you to verify, with the command that raises them; creates nothing), `dry-run` (print what would be raised) or `on` (raise them by itself) |
 | `JIRA_PROJECT_KEY` | the project the issues go to, e.g. `QA` |
 | `JIRA_BASE_URL` | e.g. `https://your-site.atlassian.net`. Empty: taken from `CONFLUENCE_BASE_URL` |
 | `JIRA_EMAIL`, `JIRA_API_TOKEN` | leave out: the Confluence login (`CONFLUENCE_EMAIL`, `CONFLUENCE_API_TOKEN`) is used. That account becomes the reporter and must be allowed to create issues. Set them only for a different account. |

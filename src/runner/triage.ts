@@ -395,8 +395,17 @@ const listIds = (tests: TriageItem[], n = 8) => {
   return ids.length > n ? `${ids.slice(0, n).join(', ')} and ${ids.length - n} more` : ids.join(', ');
 };
 
-/** Command that raises these held failures in Jira on the user's decision. */
-export const raiseCommand = (items: TriageItem[]) => `npm run jira:raise -- --test ${items.map((i) => i.id ?? i.test.location).join(',')}`;
+/**
+ * How to raise these failures in Jira on the user's decision. On GitHub Actions: the manual
+ * "Raise Jira bugs" workflow (jira-raise.yml) with this run's ID, which reads this run's triage.
+ */
+export const raiseCommand = (items: TriageItem[]) => {
+  const ids = items.map((i) => i.id ?? i.test.location).join(',');
+  const run = process.env.GITHUB_ACTIONS === 'true' ? process.env.GITHUB_RUN_ID : undefined;
+  return run
+    ? `Actions > "Raise Jira bugs" > Run workflow with run id ${run} and tests ${ids}`
+    : `npm run jira:raise -- --test ${ids}`;
+};
 
 export function renderConsole(r: TriageReport, mdFile?: string): string {
   const o: string[] = [];

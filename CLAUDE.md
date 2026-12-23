@@ -15,7 +15,7 @@ After a deployment the user runs `npm run sync`: it fetches the spec and the BRD
 | `/generate-tests` prompt from sync (added only), or "generate tests for `<module>`" (some endpoints, `--uncovered`) | plan: `prompts/sync.md`; module: `prompts/generate.md` (skill `/generate-tests`) |
 | `/update-tests` prompt from sync (changed/removed only), or "update tests for `<module>`" | plan: `prompts/sync.md`; module: `prompts/update.md` (skill `/update-tests`) |
 
-"Why did tests fail / were skipped?", `/triage-failures`: `prompts/triage.md` (verdicts from `npm run triage` / `reports/triage.md`, rules in `src/runner/triage.ts`). Jira: the run raises issues itself when `JIRA_AUTO_RAISE=on` (`src/runner/jira-raise.ts`, label `apitest-<hash>` per problem); in a session use the Atlassian MCP with the same label (search before creating), and ask before creating issues.
+"Why did tests fail / were skipped?", `/triage-failures`: `prompts/triage.md` (verdicts from `npm run triage` / `reports/triage.md`, rules in `src/runner/triage.ts`). Jira: by default (`JIRA_AUTO_RAISE=suggest`) a run only lists possible bugs; the user verifies and raises them (`npm run jira:raise -- --test <ID>`, CI workflow `jira-raise.yml`); `on` raises by itself (`src/runner/jira-raise.ts`, label `apitest-<hash>` per problem); in a session use the Atlassian MCP with the same label (search before creating), and ask before creating issues.
 
 Endpoints no module owns yet are placed through the profile (`modules:suggest` → `modules:apply` → `npm run sync -- --offline`), never by just writing a spec into a folder.
 

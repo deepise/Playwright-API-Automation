@@ -94,7 +94,8 @@ const pathOnly = (request?: string) => {
 
 function runContext(): string[] {
   const env = process.env;
-  const ci = env.GITHUB_RUN_ID && env.GITHUB_SERVER_URL && env.GITHUB_REPOSITORY
+  // TEST_RUN_URL: set by the "Raise Jira bugs" workflow, so the issue links the run that failed, not itself.
+  const ci = env.TEST_RUN_URL ? env.TEST_RUN_URL : env.GITHUB_RUN_ID && env.GITHUB_SERVER_URL && env.GITHUB_REPOSITORY
     ? `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`
     : env.CI_JOB_URL || env.BUILD_URL || (env.CI ? 'CI (no job URL)' : 'local run');
   return [`Environment: ${env.ENV ?? 'dev'} (${env.BASE_API_URL ?? '?'})`, `Run: ${new Date().toISOString()}, ${ci}`];
@@ -115,7 +116,7 @@ export function buildIssue(c: Candidate, fingerprintLabel: string, extraLabels: 
     d.push('h3. BRD vs spec conflict', s.reason, '', `*What to do:* ${s.action}`, '');
     d.push('h3. Test', `* ${i.test.title}`, `* File: {{${i.test.location}}}`, ...(endpoint ? [`* Endpoint: {{${endpoint}}}`] : []), '');
     d.push('h3. Run', ...runContext().map((l) => `* ${l}`), '');
-    d.push('----', `_Raised automatically by the API test framework (label ${fingerprintLabel}). The test is marked test.fixme until the BRD or the API is corrected._`);
+    d.push('----', `_Raised with the API test framework (label ${fingerprintLabel}). The test is marked test.fixme until the BRD or the API is corrected._`);
     return { summary: redact(summary), description: redact(d.join('\n')), labels, issueType };
   }
 
@@ -141,7 +142,7 @@ export function buildIssue(c: Candidate, fingerprintLabel: string, extraLabels: 
   d.push(`* Re-run: {{${commandsFor(i.test).test}}}`);
   d.push('', 'h3. Run', ...runContext().map((l) => `* ${l}`), '');
   d.push('h3. Error', '{noformat}', (i.test.error ?? '').replace(/\x1b\[[0-9;]*m/g, '').slice(0, 3000), '{noformat}', '');
-  d.push('----', `_Raised automatically by the API test framework from its test triage (label ${fingerprintLabel})._`);
+  d.push('----', `_Raised with the API test framework from its test triage (label ${fingerprintLabel})._`);
   return { summary: redact(summary), description: redact(d.join('\n')), labels, issueType };
 }
 
@@ -151,7 +152,7 @@ export function buildIssue(c: Candidate, fingerprintLabel: string, extraLabels: 
  * Raise (or, in dry-run, list) the triage's issues. Never throws: problems are returned / logged,
  * so a Jira outage never fails a test run.
  */
-export async function raiseToJira(report: TriageReport, rootDir: string, opts: { mode?: 'dry-run' | 'on'; max?: number; log?: (s: string) => void } & Selection = {}): Promise<RaiseResult[]> {
+export async function raiseToJira(report: TriageReport, rootDir: string, opts: { mode?: 'suggest' | 'dry-run' | 'on'; max?: number; log?: (s: string) => void } & Selection = {}): Promise<RaiseResult[]> {
   const log = opts.log ?? console.log;
   let env: ReturnType<typeof jiraEnv>;
   try {
@@ -205,12 +206,13 @@ export async function raiseToJira(report: TriageReport, rootDir: string, opts: {
         } else results.push({ ...base, outcome: 'already-open', key: open.key, url: client!.browseUrl(open.key) });
         continue;
       }
-      if (created >= (opts.max ?? env.maxPerRun)) {
+      if (mode !== 'suggest' && created >= (opts.max ?? env.maxPerRun)) {
         results.push({ ...base, outcome: 'skipped-cap' });
         continue;
       }
       created++;
-      if (mode === 'dry-run' || !client) {
+      // suggest / dry-run: create nothing. suggest is the user's review step: they verify, then raise.
+      if (mode !== 'on' || !client) {
         results.push({ ...base, outcome: 'would-raise' });
         continue;
       }
@@ -233,15 +235,30 @@ export async function raiseToJira(report: TriageReport, rootDir: string, opts: {
   return results;
 }
 
+/** suggest mode: the new issues the user should verify, and the command that raises them. */
+export const suggestedTests = (results: RaiseResult[]) => results.filter((r) => r.outcome === 'would-raise' || r.outcome === 'skipped-cap').map((r) => r.test);
+export const suggestCommand = (results: RaiseResult[]) => {
+  const tests = suggestedTests(results);
+  return tests.length ? raiseCommand(tests.map((id) => ({ id }) as TriageItem)) : '';
+};
+
 export function renderRaise(mode: string, results: RaiseResult[], cap: number, missing: string[] = []): string {
   const n = (o: RaiseOutcome) => results.filter((r) => r.outcome === o).length;
   const o: string[] = [];
-  o.push('', `=== Jira (${mode}): ${mode === 'dry-run' ? `would raise ${n('would-raise')}` : `raised ${n('raised')}`}, already open ${n('already-open') + n('commented')}${n('skipped-cap') ? `, over the cap of ${cap}: ${n('skipped-cap')}` : ''}${n('error') ? `, errors ${n('error')}` : ''} ===`);
-  if (mode === 'dry-run' && missing.length) o.push(`  (not checked against Jira: ${missing.join('; ')})`);
-  const word: Record<RaiseOutcome, string> = { raised: 'raised', 'already-open': 'open', commented: 'commented', 'would-raise': 'would raise', 'skipped-cap': 'over cap', error: 'ERROR' };
+  const open = n('already-open') + n('commented');
+  if (mode === 'suggest') {
+    const s = suggestedTests(results).length;
+    o.push('', `=== Jira (suggest): ${s} possible bug(s) for you to verify, nothing raised; already open ${open}${n('error') ? `, errors ${n('error')}` : ''} ===`);
+  } else {
+    o.push('', `=== Jira (${mode}): ${mode === 'dry-run' ? `would raise ${n('would-raise')}` : `raised ${n('raised')}`}, already open ${open}${n('skipped-cap') ? `, over the cap of ${cap}: ${n('skipped-cap')}` : ''}${n('error') ? `, errors ${n('error')}` : ''} ===`);
+  }
+  if (mode !== 'on' && missing.length) o.push(`  (not checked against Jira: ${missing.join('; ')})`);
+  const word: Record<RaiseOutcome, string> = { raised: 'raised', 'already-open': 'open', commented: 'commented', 'would-raise': mode === 'suggest' ? 'verify' : 'would raise', 'skipped-cap': mode === 'suggest' ? 'verify' : 'over cap', error: 'ERROR' };
   for (const r of results) {
     o.push(`  ${word[r.outcome].padEnd(11)} ${(r.key ?? '').padEnd(10)} ${r.summary}${r.url ? `\n${' '.repeat(25)}${r.url}` : ''}${r.error ? `\n${' '.repeat(25)}${r.error}` : ''}`);
   }
-  if (n('skipped-cap')) o.push(`  The rest: npm run jira:raise -- --max <n>   (or a higher JIRA_MAX_ISSUES_PER_RUN)`);
+  if (mode === 'suggest' && suggestCommand(results)) {
+    o.push(`  Verify them (reports/triage.md has the details), then raise the real bugs, e.g. all of them:`, `    ${suggestCommand(results)}`);
+  } else if (n('skipped-cap')) o.push(`  The rest: npm run jira:raise -- --max <n>   (or a higher JIRA_MAX_ISSUES_PER_RUN)`);
   return o.join('\n');
 }

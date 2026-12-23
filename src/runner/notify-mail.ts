@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import nodemailer from 'nodemailer';
 import { mailEnv } from '../../config/env';
-import { heldFailures, type RaiseResult } from './jira-raise';
+import { heldFailures, suggestCommand, type RaiseResult } from './jira-raise';
 import { raiseCommand, type TriageReport } from './triage';
 import { getLogger } from '../core/log/logger';
 
@@ -55,20 +55,27 @@ export function buildRunMail(report: TriageReport, jira?: JiraRun) {
   const heldText = held.map((f) => `${f.id ?? f.test.location} (${f.failure!.category})`).join(', ');
   const c = report.counts;
   const dry = jira?.mode === 'dry-run';
+  // suggest: nothing was raised; the user verifies these and raises the real bugs themselves.
+  const suggest = jira?.mode === 'suggest';
+  const raiseIt = suggest ? suggestCommand(jira!.results) : '';
+  const jiraLine = suggest
+    ? `Jira: nothing raised. ${raised.length} possible bug(s) for you to verify, ${open.length} already open.`
+    : `Jira${dry ? ' (dry-run, nothing created)' : ''}: ${raised.length} ${dry ? 'would be raised' : 'raised'}, ${open.length} already open.`
 
   const moduleList = modules.map(([m, rs]) => `${m} ${rs.length}`).join(', ');
-  const subject = `[API tests] ${info.env}: ${raised.length} Jira issue(s) ${dry ? 'would be ' : ''}raised${open.length ? `, ${open.length} still open` : ''}${moduleList ? ` (${moduleList})` : ''} - ${c.passed} passed, ${c.failed} failed`;
+  const subject = `[API tests] ${info.env}: ${raised.length} ${suggest ? 'possible bug(s) to verify' : `Jira issue(s) ${dry ? 'would be ' : ''}raised`}${open.length ? `, ${open.length} still open` : ''}${moduleList ? ` (${moduleList})` : ''} - ${c.passed} passed, ${c.failed} failed`;
 
   // ---- plain text
   const t: string[] = [];
   t.push(`API test run on ${info.env} (${info.where}), ${info.at.toISOString().slice(0, 16).replace('T', ' ')} UTC${info.link ? `\n${info.link}` : ''}`, '');
   t.push(`Tests: ${c.passed} passed, ${c.failed} failed, ${c.flaky} flaky, ${c.skipped} skipped.`);
-  t.push(`Jira${dry ? ' (dry-run, nothing created)' : ''}: ${raised.length} ${dry ? 'would be raised' : 'raised'}, ${open.length} already open.`, '');
+  t.push(jiraLine, '');
   for (const [m, rs] of modules) {
     t.push(`${m} (${rs.length})`);
-    for (const r of rs) t.push(`  ${r.key ?? '(new)'}  ${r.outcome === 'raised' ? 'NEW ' : r.outcome === 'would-raise' ? 'NEW?' : 'OPEN'}  ${VERDICT[r.kind]}  ${r.test}  label ${r.label}\n      ${r.summary}${r.url ? `\n      ${r.url}` : ''}`);
+    for (const r of rs) t.push(`  ${r.key ?? '(new)'}  ${r.outcome === 'raised' ? 'NEW ' : r.outcome === 'would-raise' ? (suggest ? 'VERIFY' : 'NEW?') : 'OPEN'}  ${VERDICT[r.kind]}  ${r.test}  label ${r.label}\n      ${r.summary}${r.url ? `\n      ${r.url}` : ''}`);
     t.push('');
   }
+  if (raiseIt) t.push('Verify them (reports/triage.md, HTML report), then raise the real bugs. All of them:', `  ${raiseIt}`, '');
   if (held.length) t.push(`Held for you, not raised (timeout / re-run first): ${heldText}`, `  Re-run them; to raise: ${raiseCommand(held)}`, '');
   if (notBug.length) t.push(`Failed but not raised (not an API bug): ${notBug.map((f) => `${f.id ?? f.test.location} (${f.failure!.category})`).join(', ')}`, '');
   if (errors.length) t.push(`Not raised: ${errors.map((e) => `${e.test} (${e.outcome === 'error' ? e.error : 'over the per-run cap'})`).join('; ')}`, '');
@@ -80,18 +87,19 @@ export function buildRunMail(report: TriageReport, jira?: JiraRun) {
   h.push(`<div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;color:#222">`);
   h.push(`<p>API test run on <b>${esc(info.env)}</b> (${info.where}), ${esc(info.at.toISOString().slice(0, 16).replace('T', ' '))} UTC${info.link ? ` &middot; <a href="${esc(info.link)}">CI run</a>` : ''}</p>`);
   h.push(`<p><b>Tests:</b> ${c.passed} passed, <b>${c.failed} failed</b>, ${c.flaky} flaky, ${c.skipped} skipped.<br>`);
-  h.push(`<b>Jira${dry ? ' (dry-run, nothing created)' : ''}:</b> ${raised.length} ${dry ? 'would be raised' : 'raised'}, ${open.length} already open.</p>`);
+  h.push(`<b>${esc(jiraLine.replace(/:.*/, ''))}:</b> ${esc(jiraLine.replace(/^[^:]*:\s*/, ''))}</p>`);
   if (modules.length) {
     h.push(`<table style="border-collapse:collapse"><tr><th ${cell}>Module</th><th ${cell}>Issue</th><th ${cell}></th><th ${cell}>Verdict</th><th ${cell}>Test</th><th ${cell}>Label</th><th ${cell}>Summary</th></tr>`);
     for (const [m, rs] of modules) {
       rs.forEach((r, n) => {
         const key = r.key ? (r.url ? `<a href="${esc(r.url)}">${esc(r.key)}</a>` : esc(r.key)) : '(new)';
-        const state = r.outcome === 'raised' ? '<b style="color:#c00">NEW</b>' : r.outcome === 'would-raise' ? 'NEW (dry-run)' : 'open';
+        const state = r.outcome === 'raised' ? '<b style="color:#c00">NEW</b>' : r.outcome === 'would-raise' ? (suggest ? '<b style="color:#b60">VERIFY</b>' : 'NEW (dry-run)') : 'open';
         h.push(`<tr>${n === 0 ? `<td ${cell} rowspan="${rs.length}"><b>${esc(m)}</b> (${rs.length})</td>` : ''}<td ${cell}>${key}</td><td ${cell}>${state}</td><td ${cell}>${VERDICT[r.kind]}</td><td ${cell}>${esc(r.test)}</td><td ${cell}><code>${esc(r.label)}</code></td><td ${cell}>${esc(r.summary.replace(/^\[API test\]\s*\S+\s*/, ''))}</td></tr>`);
       });
     }
     h.push('</table>');
   }
+  if (raiseIt) h.push(`<p><b>Verify them, then raise the real bugs.</b> All of them: <code>${esc(raiseIt)}</code><br>Only some: keep just those test IDs in the command.</p>`);
   if (held.length) h.push(`<p><b>Held for you, not raised</b> (timeout / re-run first): ${esc(heldText)}<br>Re-run them; to raise: <code>${esc(raiseCommand(held))}</code></p>`);
   if (notBug.length) h.push(`<p><b>Failed but not raised</b> (not an API bug): ${notBug.map((f) => `${esc(f.id ?? f.test.location)} (${esc(f.failure!.category)})`).join(', ')}</p>`);
   if (errors.length) h.push(`<p style="color:#c00"><b>Not raised:</b> ${errors.map((e) => `${esc(e.test)} (${esc(e.outcome === 'error' ? e.error ?? '' : 'over the per-run cap')})`).join('; ')}</p>`);

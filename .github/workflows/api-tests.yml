@@ -50,10 +50,10 @@ on:
         type: string
         default: ''
       jira:
-        description: 'Raise Jira issues for failures'
+        description: 'Jira: suggest = list possible bugs for you to verify and raise (Raise Jira bugs workflow); on = raise them now'
         type: choice
-        default: 'on'
-        options: ['on', dry-run, 'off']
+        default: suggest
+        options: [suggest, 'on', dry-run, 'off']
       mail:
         description: 'Mail the run summary'
         type: choice
@@ -109,7 +109,8 @@ jobs:
       GREP: ${{ inputs.grep }}
       WORKERS: ${{ inputs.workers || vars.WORKERS || '2' }}
       # A pull request's failures may come from its own unmerged test changes: never raise or mail them.
-      JIRA_AUTO_RAISE: ${{ github.event_name == 'pull_request' && 'dry-run' || inputs.jira || vars.JIRA_AUTO_RAISE || 'on' }}
+      # Default suggest: nothing is raised; the summary and mail list the possible bugs and how to raise them.
+      JIRA_AUTO_RAISE: ${{ github.event_name == 'pull_request' && 'dry-run' || inputs.jira || vars.JIRA_AUTO_RAISE || 'suggest' }}
       MAIL_NOTIFY: ${{ github.event_name == 'pull_request' && 'off' || inputs.mail || vars.MAIL_NOTIFY || 'raised' }}
       TRIGGER: ${{ inputs.trigger || github.event_name }}
       ENV_NAME: ${{ inputs.environment || vars.DEFAULT_ENVIRONMENT || 'dev' }}

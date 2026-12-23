@@ -101,9 +101,11 @@ a check just to make a test pass).
 ## Raising Jira issues automatically
 
 The framework can turn the triage into Jira issues, after any run: one test, a module, the whole
-suite, on your PC or in CI.
+suite, on your PC or in CI. **By default it raises nothing by itself** (`JIRA_AUTO_RAISE=suggest`):
+it lists the possible bugs, you verify them, and you raise the real ones (see *Suggest* below).
+The table says which failures are listed (`suggest`) or raised (`on`).
 
-| Triage result | Raised in Jira? |
+| Triage result | Listed / raised? |
 |---|---|
 | **LIKELY BUG** (including any 5xx server error, also on a request that should send a mail) | yes |
 | **NEEDS REVIEW** | yes (the issue says the verdict still needs checking) |
@@ -122,10 +124,29 @@ npm run jira:raise -- --test AUDIT-API-014              # one test
 npm run jira:raise -- --test AUDIT-API-014,USERS-API-020  # several
 ```
 
-**Turn it on** in `.env` (or as CI secrets):
+**Suggest (the default you should use).** With `JIRA_AUTO_RAISE=suggest` the run checks Jira
+for issues that are already open, creates nothing, and ends with the list to verify and the
+command that raises them (the mail and the CI summary show the same):
 
 ```
-JIRA_AUTO_RAISE=on          # off (default) | dry-run | on
+=== Jira (suggest): 2 possible bug(s) for you to verify, nothing raised; already open 1 ===
+  verify                [API test] USERS-API-002 Likely bug: rule not enforced - POST /api/v1/users/departments -> 201
+  verify                [API test] AUDIT-API-014 Needs review: business outcome - GET /api/v1/audit/events -> 200
+  open        QA-198     [API test] USERS-API-020 BRD vs spec conflict: BRD 3.5.3.5 says max 40 chars; spec says 50
+  Verify them (reports/triage.md has the details), then raise the real bugs, e.g. all of them:
+    npm run jira:raise -- --test USERS-API-002,AUDIT-API-014
+```
+
+Verify each one in `reports/triage.md` (or with `/triage-failures` in Claude Code), then run the
+command with only the test IDs that are real bugs. For a CI run the command is the **Raise Jira
+bugs** workflow instead (Actions > Raise Jira bugs > Run workflow, with the run id and the test
+IDs): it reads that run's triage, so you need nothing on your PC. See
+[CI](9-ci.md#raising-jira-bugs-after-a-ci-run).
+
+**Settings** in `.env` (or as CI variables):
+
+```
+JIRA_AUTO_RAISE=suggest     # off (default) | suggest | dry-run | on (raises by itself, no review)
 JIRA_PROJECT_KEY=QA         # your project's key
 ```
 
@@ -134,7 +155,7 @@ The Jira site and login default to your Confluence ones (`CONFLUENCE_BASE_URL`,
 only if Jira is elsewhere or needs another account. `npm run config:check` shows whether Jira is
 ready, `npm run jira:raise -- --check` tests the login. Try `JIRA_AUTO_RAISE=dry-run` first: it prints what it would raise and creates nothing.
 
-After the triage, the run prints:
+When issues are raised (`jira:raise`, the Raise Jira bugs workflow, or `JIRA_AUTO_RAISE=on`):
 
 ```
 === Jira (on): raised 2, already open 1 ===
@@ -153,7 +174,7 @@ of failure. If an **open** issue with that label exists, no new one is raised: t
 `open QA-198` (with `JIRA_COMMENT_ON_REPEAT=true` it also comments "seen again"). After the issue
 is closed, a new failure raises a new issue.
 
-**Limits.** At most `JIRA_MAX_ISSUES_PER_RUN` (default 10) new issues per run, so a broken
+**Limits.** At most `JIRA_MAX_ISSUES_PER_RUN` (default 10) new issues per run (`suggest` lists them all), so a broken
 environment can't flood the board. A run you stop (Ctrl+C) raises nothing. If Jira is down or a
 setting is wrong, the run says so and carries on: Jira never fails a test run.
 

@@ -3,12 +3,13 @@
 CI only **runs** the tests that are committed. Fetching the spec and the BRD and generating tests
 stay on your computer (those commands refuse to run in CI).
 
-Two workflow files in `.github/workflows/`:
+Three workflow files in `.github/workflows/`:
 
 | File | What |
 |---|---|
 | `api-tests.yml` | the pipeline: checks the specs, runs the tests, triage, Jira, mail, reports. Runs on push / pull request to `main` and with the **Run workflow** button |
 | `api-tests-scheduled.yml` | starts `api-tests.yml` at the hours you choose (a setting, no code change) |
+| `jira-raise.yml` | **Raise Jira bugs**: raises, on your decision, the bugs a test run listed for you to verify |
 
 ---
 
@@ -87,7 +88,7 @@ optional; the defaults are shown.
 | `PUSH_SUITE` | `smoke` | which tests a push / pull request to `main` executes |
 | `DEFAULT_ENVIRONMENT` | `dev` | environment for push and scheduled runs |
 | `WORKERS` | `2` | parallel workers |
-| `JIRA_AUTO_RAISE` | `on` | `on`, `dry-run`, `off` (pull requests are always `dry-run`) |
+| `JIRA_AUTO_RAISE` | `suggest` | `suggest` (list the possible bugs for you to verify; nothing is raised), `on` (raise them by itself), `dry-run`, `off`. Pull requests are always `dry-run` |
 | `MAIL_NOTIFY` | `raised` | `raised`, `failures`, `always`, `off` (pull requests never mail) |
 | `APP_PROFILE` | `banking` | the app profile the offline check uses |
 
@@ -121,7 +122,7 @@ Change the schedule time any day by editing `SCHEDULE_TIMES_IST`; the next run u
 | grep | `APPROVALS-API-053`, `USERS-API-0(1|2)`, `@negative` (replaces the suite's tag filter) |
 | environment | `dev` |
 | workers | `4` (empty = `WORKERS` or 2) |
-| jira | `on` / `dry-run` / `off` |
+| jira | `suggest` (default) / `on` / `dry-run` / `off` |
 | mail | `raised` / `failures` / `always` / `off` |
 
 **On a schedule:** set `SCHEDULE_TIMES_IST` (and `SCHEDULE_SUITE`). Each hour GitHub checks the
@@ -143,14 +144,32 @@ they only run the offline check.
 2. **Run tests:** passes the GitHub secrets and variables to the tests, `npm run config:check`, then the suite. Each role
    logs in once (OTP mail) at the start.
 3. **Triage, Jira, mail:** the same as locally ([5. Running tests](5-running-tests-and-reports.md)):
-   likely bugs and conflicts are raised, "re-run first" failures are held for you, mail problems
-   and other environment failures are never raised, and the summary mail goes out per `MAIL_NOTIFY`.
+   with `suggest` (default) nothing is raised: likely bugs, needs-review failures and conflicts are
+   listed for you to verify, "re-run first" failures are held for you, mail problems and other
+   environment failures are never listed, and the summary mail goes out per `MAIL_NOTIFY`.
 4. **Results:**
    - The run's page shows the triage as its **summary** (why each test failed, verdicts, Jira).
    - **Artifacts** → `api-test-reports-<run>`: the HTML report (`reports/html/index.html`),
      `results.json`, `triage.md`, `jira.json`, `mail.json` and the execution log
      `logs/Execution-<date>_run-<id>.log`. Kept 30 days.
    - The job is red when a test failed.
+
+## Raising Jira bugs after a CI run
+
+The run's summary and mail list the possible bugs and end with what to do, e.g.
+`Actions > "Raise Jira bugs" > Run workflow with run id 51030322260 and tests USERS-API-002,AUDIT-API-014`.
+
+1. Verify each one: the summary (or `triage.md` in the artifact), the HTML report, or
+   `/triage-failures` in Claude Code.
+2. **Actions → Raise Jira bugs → Run workflow**: `run_id` = the test run's id (the number in its
+   URL), `tests` = only the test IDs that are real bugs, `environment` = as for the test run.
+3. It downloads that run's reports, raises one issue per test (an open issue for the same failure
+   is reused, never duplicated) and shows the issue keys in its summary. The issues link the test
+   run, not the Raise run. It works while the test run's artifact exists (30 days).
+
+Locally the same is `npm run jira:raise -- --test <ID,ID>` after a local run.
+
+---
 
 Only one run per environment at a time: runs share the OTP mailbox and the test data, so a second
 run waits until the first is done. Avoid running the suite on your computer against the same
