@@ -56,9 +56,13 @@ npm run test:ci
    ├─► session-setup: log in SuperAdmin, SalesHead, Sales Manager, Sales Executive
    │                  (or reuse the saved session if it is still valid)
    │
+   │   then, all after session-setup:
    ├─► api + e2e tests (in parallel), each reusing the saved sessions
    │
    └─► auth tests (alongside, one at a time)
+
+Session-setup runs first so its logins never wait behind the auth tests for the one OTP mailbox.
+Its time limit grows with the number of roles and `OTP_WAIT_TIMEOUT_SECONDS`.
 ```
 
 **Login happens once per role per run, not once per test.** The session is saved in

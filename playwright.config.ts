@@ -2,7 +2,7 @@
  * Execution only. Specs live in tests/api/<module>/*.spec.ts and tests/e2e/<module>/*.spec.ts.
  * Projects:
  *   session-setup  logs every configured role in once (reuses cached sessions while valid)
- *   auth           the auth module's specs (login, OTP, step-up): one at a time, independent
+ *   auth           the auth module's specs (login, OTP, step-up): one at a time, after session-setup
  *   api / e2e      everything else; start after session-setup, run in parallel
  */
 import { defineConfig } from '@playwright/test';
@@ -38,7 +38,9 @@ export default defineConfig({
       ],
   projects: [
     { name: 'session-setup', testMatch: new RegExp(`${S}tests${S}_setup${S}session\\.setup\\.ts$`) },
-    { name: AUTH_PROJECT, testMatch: authSpecs },
+    // After session-setup: the auth tests and the setup logins would otherwise compete for the one
+    // OTP mailbox (lock), and the setup could run out of time waiting.
+    { name: AUTH_PROJECT, testMatch: authSpecs, dependencies: ['session-setup'] },
     {
       name: 'api',
       testMatch: new RegExp(`${S}tests${S}api${S}.*\\.spec\\.ts$`),

@@ -1,16 +1,26 @@
 /**
- * Runs once per test run, before the api/e2e projects: makes sure every configured role has a
+ * Runs once per test run, before the auth, api and e2e projects (so it never competes with the auth
+ * tests for the OTP mailbox): makes sure every configured role has a
  * valid session. A cached session that is still valid is reused (no login, no OTP mail);
  * otherwise the role logs in once through the app's login flow. All later tests reuse these
  * sessions. Roles without credentials are reported here and their tests are skipped.
  */
 import { test } from '@playwright/test';
-import { missingRoleEnv } from '../../config/env';
+import { missingRoleEnv, otpEnv } from '../../config/env';
 import { loadAppProfile } from '../../src/core/config/app-profile';
 import { getSessionManager } from '../../src/core/auth/session-manager';
 import type { StepLog } from '../../src/core/http/api-client';
 
 test('log in every configured role (or reuse its cached session)', async ({}, testInfo) => {
+  // Each login may wait for its OTP mail (OTP_WAIT_TIMEOUT_SECONDS) and for the mailbox lock:
+  // give every role that long plus a margin, instead of the default per-test limit.
+  const roles = loadAppProfile().roles.list.length;
+  let otpWaitS = 120;
+  try {
+    const o = otpEnv();
+    if (o.source === 'imap') otpWaitS = o.imap.OTP_WAIT_TIMEOUT_SECONDS;
+  } catch { /* not configured: reported below per role */ }
+  test.setTimeout((roles * (otpWaitS + 90) + 5 * 60) * 1000);
   const sessions = getSessionManager();
   const logs: StepLog[] = [];
   sessions.onMintStep = (l) => {
