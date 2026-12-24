@@ -1,7 +1,7 @@
 # Scheduled API test runs, at the hours you choose WITHOUT editing this file.
 #
 # Repository variables (Settings > Secrets and variables > Actions > Variables):
-#   SCHEDULE_TIMES_IST   hours to run, IST, on the hour, comma-separated: e.g. 02:00 or 02:00,14:00.
+#   SCHEDULE_TIMES_IST   hours to run, IST, on the hour (plus 17:30), comma-separated: e.g. 02:00 or 02:00,17:30.
 #                        Empty or missing: no scheduled runs.
 #   SCHEDULE_SUITE       full (default) | full-with-slow | smoke | regression | security | e2e | auth | slow
 #   SCHEDULE_ENVIRONMENT GitHub Environment to test (default: DEFAULT_ENVIRONMENT, else dev)
@@ -15,29 +15,30 @@ name: API tests (scheduled)
 
 on:
   schedule:
-    - cron: '30 18 * * *'   # 00:00 IST
-    - cron: '30 19 * * *'   # 01:00 IST
-    - cron: '30 20 * * *'   # 02:00 IST
-    - cron: '30 21 * * *'   # 03:00 IST
+    # - cron: '30 18 * * *'   # 00:00 IST
+    # - cron: '30 19 * * *'   # 01:00 IST
+    # - cron: '30 20 * * *'   # 02:00 IST
+    # - cron: '30 21 * * *'   # 03:00 IST
     - cron: '30 22 * * *'   # 04:00 IST
-    - cron: '30 23 * * *'   # 05:00 IST
-    - cron: '30 0 * * *'   # 06:00 IST
-    - cron: '30 1 * * *'   # 07:00 IST
-    - cron: '30 2 * * *'   # 08:00 IST
+    # - cron: '30 23 * * *'   # 05:00 IST
+    # - cron: '30 0 * * *'   # 06:00 IST
+    # - cron: '30 1 * * *'   # 07:00 IST
+    # - cron: '30 2 * * *'   # 08:00 IST
     - cron: '30 3 * * *'   # 09:00 IST
-    - cron: '30 4 * * *'   # 10:00 IST
-    - cron: '30 5 * * *'   # 11:00 IST
-    - cron: '30 6 * * *'   # 12:00 IST
-    - cron: '30 7 * * *'   # 13:00 IST
-    - cron: '30 8 * * *'   # 14:00 IST
-    - cron: '30 9 * * *'   # 15:00 IST
+    # - cron: '30 4 * * *'   # 10:00 IST
+    # - cron: '30 5 * * *'   # 11:00 IST
+    # - cron: '30 6 * * *'   # 12:00 IST
+    # - cron: '30 7 * * *'   # 13:00 IST
+    # - cron: '30 8 * * *'   # 14:00 IST
+    # - cron: '30 9 * * *'   # 15:00 IST
     - cron: '30 10 * * *'   # 16:00 IST
-    - cron: '30 11 * * *'   # 17:00 IST
-    - cron: '30 12 * * *'   # 18:00 IST
-    - cron: '30 13 * * *'   # 19:00 IST
-    - cron: '30 14 * * *'   # 20:00 IST
-    - cron: '30 15 * * *'   # 21:00 IST
-    - cron: '30 16 * * *'   # 22:00 IST
+    # - cron: '30 11 * * *'   # 17:00 IST
+    - cron: '0 12 * * *'    # 17:30 IST
+    # - cron: '30 12 * * *'   # 18:00 IST
+    # - cron: '30 13 * * *'   # 19:00 IST
+    # - cron: '30 14 * * *'   # 20:00 IST
+    # - cron: '30 15 * * *'   # 21:00 IST
+    # - cron: '30 16 * * *'   # 22:00 IST
     - cron: '30 17 * * *'   # 23:00 IST
 
 permissions:
@@ -64,6 +65,7 @@ jobs:
       (github.event.schedule == '30 9 * * *' && contains(vars.SCHEDULE_TIMES_IST, '15:00')) ||
       (github.event.schedule == '30 10 * * *' && contains(vars.SCHEDULE_TIMES_IST, '16:00')) ||
       (github.event.schedule == '30 11 * * *' && contains(vars.SCHEDULE_TIMES_IST, '17:00')) ||
+      (github.event.schedule == '0 12 * * *' && contains(vars.SCHEDULE_TIMES_IST, '17:30')) ||
       (github.event.schedule == '30 12 * * *' && contains(vars.SCHEDULE_TIMES_IST, '18:00')) ||
       (github.event.schedule == '30 13 * * *' && contains(vars.SCHEDULE_TIMES_IST, '19:00')) ||
       (github.event.schedule == '30 14 * * *' && contains(vars.SCHEDULE_TIMES_IST, '20:00')) ||

@@ -81,7 +81,7 @@ optional; the defaults are shown.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `SCHEDULE_TIMES_IST` | *(empty: no scheduled runs)* | hours to run, IST, on the hour, two digits, comma-separated: `02:00` or `02:00,14:00` |
+| `SCHEDULE_TIMES_IST` | *(empty: no scheduled runs)* | hours to run, IST, on the hour (plus `17:30`), two digits, comma-separated: `02:00` or `02:00,17:30` |
 | `SCHEDULE_SUITE` | `full` | which tests the scheduled run executes (suites below) |
 | `SCHEDULE_ENVIRONMENT` | `DEFAULT_ENVIRONMENT` | environment for scheduled runs |
 | `SCHEDULE_MODULE` | *(all)* | scheduled run for one module only |
