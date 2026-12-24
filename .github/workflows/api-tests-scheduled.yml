@@ -19,7 +19,7 @@ on:
       timezone: Asia/Kolkata
     - cron: '0 16 * * *'    # 16:00 IST
       timezone: Asia/Kolkata
-    - cron: '46 17 * * *'   # 17:30 IST
+    - cron: '55 17 * * *'   # 17:30 IST
       timezone: Asia/Kolkata
     - cron: '0 23 * * *'    # 23:00 IST
       timezone: Asia/Kolkata
