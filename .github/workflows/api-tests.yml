@@ -4,8 +4,8 @@
 # Triggers
 #   push to main / pull request    suite from the repository variable PUSH_SUITE (default smoke)
 #   Run workflow (manual)          choose suite, module, grep, environment, workers, Jira and mail
-#   schedule                       api-tests-scheduled.yml calls this workflow at the hours in
-#                                  SCHEDULE_TIMES_IST with SCHEDULE_SUITE
+#   schedule                       api-tests-scheduled.yml calls this workflow at its fixed IST
+#                                  times with SCHEDULE_SUITE
 #
 # Settings: each .env value is a GitHub secret (passwords, tokens, e-mails) or variable (URLs,
 # filters, numbers) of the SAME name, at repository level or in the GitHub Environment (dev, stage,

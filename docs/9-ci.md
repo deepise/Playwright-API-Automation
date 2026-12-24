@@ -8,7 +8,7 @@ Three workflow files in `.github/workflows/`:
 | File | What |
 |---|---|
 | `api-tests.yml` | the pipeline: checks the specs, runs the tests, triage, Jira, mail, reports. Runs on push / pull request to `main` and with the **Run workflow** button |
-| `api-tests-scheduled.yml` | starts `api-tests.yml` at the hours you choose (a setting, no code change) |
+| `api-tests-scheduled.yml` | starts `api-tests.yml` at fixed IST times (written in the file) |
 | `jira-raise.yml` | **Raise Jira bugs**: raises, on your decision, the bugs a test run listed for you to verify |
 
 ---
@@ -81,7 +81,6 @@ optional; the defaults are shown.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `SCHEDULE_TIMES_IST` | *(empty: no scheduled runs)* | hours to run, IST, on the hour (plus `17:30`), two digits, comma-separated: `02:00` or `02:00,17:30` |
 | `SCHEDULE_SUITE` | `full` | which tests the scheduled run executes (suites below) |
 | `SCHEDULE_ENVIRONMENT` | `DEFAULT_ENVIRONMENT` | environment for scheduled runs |
 | `SCHEDULE_MODULE` | *(all)* | scheduled run for one module only |
@@ -92,7 +91,7 @@ optional; the defaults are shown.
 | `MAIL_NOTIFY` | `raised` | `raised`, `failures`, `always`, `off` (pull requests never mail) |
 | `APP_PROFILE` | `banking` | the app profile the offline check uses |
 
-Change the schedule time any day by editing `SCHEDULE_TIMES_IST`; the next run uses it.
+The schedule times themselves are in the workflow file (see "On a schedule" below), not a variable.
 
 ---
 
@@ -125,10 +124,12 @@ Change the schedule time any day by editing `SCHEDULE_TIMES_IST`; the next run u
 | jira | `suggest` (default) / `on` / `dry-run` / `off` |
 | mail | `raised` / `failures` / `always` / `off` |
 
-**On a schedule:** set `SCHEDULE_TIMES_IST` (and `SCHEDULE_SUITE`). Each hour GitHub checks the
-setting; the hours not listed show as *skipped* in Actions and cost nothing. GitHub may start a
-scheduled run a few minutes late, and it pauses schedules in a repository with no commits for 60
-days (any commit, or re-enabling the workflow, turns them back on).
+**On a schedule:** `.github/workflows/api-tests-scheduled.yml` runs at fixed IST times, written
+directly in IST with GitHub's `timezone: Asia/Kolkata` (currently 04:00, 09:00, 16:00, 17:30 and
+23:00). To add, change or remove a time, edit its two lines (`- cron: 'minute hour * * *'` plus
+`timezone: Asia/Kolkata`) and push to `main`. `SCHEDULE_SUITE` picks the tests. GitHub may start a
+scheduled run a few minutes late, runs schedules only from `main`, and pauses them in a repository
+with no commits for 60 days (any commit, or re-enabling the workflow, turns them back on).
 
 **On push / pull request to `main`:** when tests, config, framework code or the workflow change,
 `PUSH_SUITE` runs. For a pull request, failures may come from the pull request's own test changes,
@@ -183,7 +184,7 @@ environment while CI runs (both would read the same OTP mailbox).
 |---|---|
 | `config:check` shows a group not configured | the names it lists are missing: add them as secrets / variables (step 1), spelled exactly as in `.env` |
 | A value seems ignored | check the step *Load settings from GitHub variables and secrets*: it lists every name it passed. A secret wins over a variable of the same name |
-| No scheduled runs | `SCHEDULE_TIMES_IST` empty or not two-digit hours (`02:00`, not `2:00`); schedules paused after 60 days without commits |
+| No scheduled runs | the workflow change is not on `main` yet; schedules paused after 60 days without commits (re-enable the workflow in Actions) |
 | Every test fails on login / OTP | the OTP mailbox (IMAP) secrets / variables; `npm run otp:check` locally with the same values |
 | Jira says not configured | the Jira / Confluence secrets and variables (`JIRA_PROJECT_KEY`, `CONFLUENCE_EMAIL`, ...) |
 | The log | in the artifact: `logs/Execution-<date>_run-<id>.log`, search the test ID |
